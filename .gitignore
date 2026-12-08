@@ -1,0 +1,11 @@
+/target/
+# Model weights, packs, scans and outputs are never committed.
+*.onnx
+/packs/
+*.tif
+*.tiff
+*.dng
+*.npy
+*.png
+/out/
+/release/

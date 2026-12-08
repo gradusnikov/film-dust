@@ -1,0 +1,36 @@
+[package]
+name = "film-dust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Dust and hair detection for scanned monochrome film negatives: a pinned ONNX model pack run tile by tile over a scan's linear samples, with a contrast filter, in Rust (inference only)"
+license = "MIT"
+readme = "README.md"
+keywords = ["film", "scanning", "dust", "onnx", "photography"]
+categories = ["multimedia::images", "command-line-utilities"]
+
+[lib]
+name = "film_dust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "film-dust"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+# 16-bit TIFF pages and the PNG overlay; nothing else is decoded or encoded.
+image = { version = "0.25.10", default-features = false, features = ["png", "tiff"] }
+# `load-dynamic` links no ONNX Runtime at build time: the library is opened at run time
+# from a path the program finds, so a missing runtime is an error value. Default
+# features would pull in `download-binaries` build scripts; none are wanted.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+rayon = "1.12"
+roxmltree = "0.21.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"

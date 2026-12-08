@@ -1,0 +1,254 @@
+# film-dust
+
+Dust and hair detection for scanned **monochrome film negatives**, in Rust. It finds
+defects from the visible samples alone, with no infrared plane, which traditional
+silver black-and-white film can't give. A small U-Net runs tile by tile through ONNX
+Runtime over a scan's own linear samples. A contrast filter then keeps the detections
+that stand out from the film's grain.
+
+- **Inference only.** It writes a confidence map, a detection mask, an overlay and
+  provenance. It repairs nothing.
+- **No Python** to build or run. It reads SilverFast TIFF and DNG scans natively.
+- **A pinned model pack.** The network is checked by size and SHA-256 against its
+  manifest before it is loaded. The pack contract is shared with
+  RAWmakase (`pch/rawmakase`).
+
+The v1 model, its evaluation and its limits are in [MODEL_CARD.md](MODEL_CARD.md).
+In short, treat its output as suggestions to preview and confirm, not automatic
+repairs.
+
+## Setup
+
+1. **Build** (Rust 1.93 or later):
+
+   ```sh
+   cargo build --release
+   # target/release/film-dust
+   ```
+
+2. **ONNX Runtime 1.23.2.** Download the archive for your platform from
+   <https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2>, for example
+   `onnxruntime-linux-x64-1.23.2.tgz`. Then tell `film-dust` where the library is,
+   in one of these ways (tried in this order):
+   - `--runtime /absolute/path/to/libonnxruntime.so.1.23.2`
+   - the `FILM_DUST_ORT_LIB` environment variable (or `RAWMAKASE_ORT_LIB`)
+   - `libonnxruntime.so` / `libonnxruntime.dylib` / `onnxruntime.dll` placed beside
+     the `film-dust` executable, or in `lib/` beside it
+
+   Nothing is linked at build time, and system library paths are not searched. If you
+   redistribute the library, include its `LICENSE` and `ThirdPartyNotices.txt`.
+
+3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`, as
+   published with a release (with `SHA256SUMS`). Weights are never committed to this
+   repository.
+
+## Usage
+
+```sh
+film-dust inspect scan.tif
+film-dust predict scan.tif --model packs/r4-mixed --out out/scan
+```
+
+`predict` writes into `--out`:
+
+| File | Content |
+|---|---|
+| `confidence.tif` | full resolution, uint16, confidence × 65535 |
+| `mask.tif` | full resolution, uint8, 255 for a kept detection |
+| `overlay.png` | a positive preview, long edge at most 2048 px, kept detections in red |
+| `confidence.npy` | float32 confidence, with `--float` |
+| `provenance.json` | input file and SHA-256; scan facts; whether the input is within the contract; model id, version, manifest and model SHA-256; tiling; operating point; components found, kept and dropped; runtime library; output SHA-256s; timings |
+
+Every file is written beside its final name, synced, then renamed into place, so an
+interrupted run never leaves a truncated output.
+
+### Commands
+
+```
+film-dust inspect <INPUT>... [--assume-linear-negative]
+film-dust predict <INPUT> --model <PACK> --out <DIR>
+    [--threshold 0.5] [--min-contrast 4.0 | --no-filter]
+    [--runtime <LIB>] [--threads <N>] [--float] [--assume-linear-negative]
+film-dust run-tensor --model <PACK> --input <IN.npy> --out <OUT.npy> [--tiled]
+    [--runtime <LIB>] [--threads <N>]
+film-dust filter-tensor --confidence <C.npy> --intensity <I.npy> --out <MASK.npy>
+    [--threshold 0.5] [--min-contrast 4.0 | --no-filter] [--contrast <OUT.npy>]
+```
+
+- `inspect` prints one JSON line per file: its size, channels, bits and orientation;
+  the facts its file declares; and whether it is within the contract, with the
+  reasons when it is not.
+- `run-tensor` runs the network on a float32 H×W `.npy` of scanner intensity. By
+  default that is one pass; `--tiled` tiles it as `predict` does.
+- `filter-tensor` applies an operating point to a confidence map over the intensity
+  it was made from. It writes a uint8 0/1 mask and prints the component counts.
+  `--contrast` also writes every pixel's contrast as float64.
+
+These two exist for parity checks and integration tests.
+
+## Input contract
+
+`predict` reads, by default, only what the model was trained for:
+
+- **A SilverFast scan of a negative**, which must:
+  - be a TIFF whose first page is 16-bit integer RGB or grayscale, or a DNG whose
+    raw image is uncompressed 16-bit `LinearRaw` (1 or 3 samples). In a DNG, no tag
+    may rescale or crop the samples: no black or white level, linearization table,
+    active area or default crop;
+  - name SilverFast in its `Software` tag;
+  - carry no ICC profile;
+  - declare in its XMP `LSI/` properties `HDRScan="Yes"`, `Gamma="1"` (and
+    `GammaMakernotes` 1 when given) and `Negative="Yes"`. They are read as attributes
+    or plain-text elements, under `x:xmpmeta` or `x:xapmeta`.
+- **The samples** are the scanner's linear code values: turned upright by the file's
+  orientation, at full resolution, with no crop, inversion or edit. Polarity is the
+  negative's transmission, so dust is darker.
+- **Model input** is scanner intensity, `(r + g + b) / (3 × 65535)` for RGB and
+  `v / 65535` for grayscale, in `f32`. There are no auto-levels and no per-tile
+  normalisation.
+- **Infrared.** An infrared page, such as SilverFast HDRi's, is ignored.
+
+Anything else is refused, and the error names the reason. If you know a 16-bit file
+holds linear negative transmission anyway, `--assume-linear-negative` reads it. Its
+`provenance.json` then records `"within_contract": false`.
+
+## Model packs
+
+A pack is a folder with `dust-model.json` and the ONNX file it names. The manifest
+format is `rawmakase-film-dust-pack`, version 1. Unknown fields are refused.
+
+```json
+{
+  "format": "rawmakase-film-dust-pack",
+  "format_version": 1,
+  "id": "film-dust-unet",
+  "version": "0.4.0-mixed",
+  "model": { "file": "model.onnx", "size_bytes": 7859301,
+             "sha256": "ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a" },
+  "input":  { "name": "intensity",  "channels": 1 },
+  "output": { "name": "confidence", "channels": 1 },
+  "preprocessing": { "name": "scanner-intensity-transmission", "version": 1 },
+  "tiling": { "tile": 512, "overlap": 64 },
+  "opset": 17,
+  "training": { "...": "free-form record of how the model was made" }
+}
+```
+
+A pack is refused unless all of these hold:
+- `model.file` is a bare file name;
+- the file has exactly `size_bytes` bytes and the lowercase hex `sha256`;
+- input and output have one channel each;
+- the preprocessing is `scanner-intensity-transmission` version 1;
+- `tile` is 32–2048 and a multiple of 16;
+- `overlap × 2 < tile`.
+
+The network takes `[N, 1, H, W]` float32 and answers `[N, 1, H, W]` confidence in
+0 to 1. Any value outside that range, or NaN, is an error. The SHA-256 of
+`dust-model.json` identifies the pack in provenance.
+
+**Tiling.** Along each axis:
+- square tiles start every `tile − overlap` pixels, and a last tile ends on the
+  edge;
+- a tile reaching past the frame reads it mirrored about the edge pixels;
+- each tile's answer is weighted by `min(1, (d + 1) / (overlap + 1))` of its distance
+  `d` from each side it shares with a neighbour, and the map is the weighted mean.
+
+Frames are never resized. These are RAWmakase's rules too, so a pack answers the same
+in both.
+
+**Embedding.** The crate is also a library, `film_dust`:
+
+```rust
+use film_dust::{DustModel, Pack, intensity, operating, runtime, scanner, tiler};
+let pack = Pack::open(pack_dir)?;
+let mut model = DustModel::load(pack, &runtime::process_candidates(None), None)?;
+let scan = scanner::read(path, scanner::Policy::Contract)?;
+let values = intensity::from_samples(&scan.samples, scan.channels).unwrap();
+let (w, h) = (scan.width as usize, scan.height as usize);
+let tiling = model.pack().contract.tiling;
+let confidence = tiler::run_frame(&mut model, &values, w, h, tiling, None, &mut |_, _| {})?;
+let found = operating::detections(&confidence, &values, w, h, operating::OperatingPoint::V1)?;
+```
+
+A cancel flag (`Option<&AtomicBool>`) stops a run between tiles and inside a running
+tile. Errors are values: a missing runtime, a bad pack or a bad output never panics.
+
+## The contrast filter
+
+For each pixel of scanner intensity `x`:
+
+```
+background = median of the 15 × 15 window
+residual   = x − gaussian(x, σ = 3)
+grain      = sqrt(gaussian(residual², σ = 8)) + 1e-9
+contrast   = (background − x) / grain
+```
+
+All of it is `f64`. Borders are SciPy's `reflect` (`d c b a | a b c d | d c b a`).
+Gaussians are truncated at 4 σ and applied down the columns, then along the rows.
+The kernel and the order of every addition are the ones SciPy's
+`ndimage.gaussian_filter` and `median_filter` use, so the values are bit-identical to
+the reference the operating point was chosen with.
+
+Contrast is computed only in 128 × 128 blocks that hold candidate pixels, with the
+median only at those pixels. That takes about 0.3 s on a 16.6 MP HP5 frame; SciPy
+takes about 40 s.
+
+## Verification
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+The unit tests cover:
+- the pack contract, intensity, and the tiler (including invalid tilings, cancellation
+  and out-of-range answers);
+- the TIFF directory reader, SilverFast TIFF and DNG reading (orientation, rescaling
+  tags, strip sizes, overflow) and the XMP facts;
+- the contrast filter: SciPy's kernel bits, blocked against full-frame bit for bit,
+  and 8-connected filtering;
+- `.npy` files and the CLI.
+
+They need no runtime or model.
+
+**Parity with a pack.** Given a pack folder with its `parity/` cases, written by the
+training tools (`<case>.input.npy` and the reference `<case>.native.npy`):
+
+```sh
+export FILM_DUST_ORT_LIB=/path/to/libonnxruntime.so.1.23.2
+film-dust run-tensor --model packs/r4-mixed --input packs/r4-mixed/parity/odd_frame.input.npy \
+    --out /tmp/odd_frame.npy --tiled
+# compare /tmp/odd_frame.npy with parity/odd_frame.native.npy
+```
+
+Measured for v1 (r4-mixed, ONNX Runtime 1.23.2, Linux x86-64):
+- **Tiled inference** on the 512², 533 × 777, 37 × 100 and 901 × 1203 cases is
+  bit-identical to RAWmakase's native output, and within 2.2 × 10⁻⁵ of PyTorch with no
+  threshold flips.
+- **`filter-tensor`** against the SciPy reference: bit-identical contrast over every
+  pixel and 0 mask differences, on the real crop and on two full validation frames
+  (16.6 MP HP5, 24.2 MP camera).
+- **`predict`** on a 4968 × 3336 HP5 DNG, run with nothing but `film-dust` on `PATH`:
+  9.7 s in all (6.7 s inference, 0.3 s filter, 8 threads), 389 MB peak memory.
+  Its `confidence.tif` is pixel-identical to RAWmakase's.
+
+## Release packs (maintainers only)
+
+`scripts/prepare-release-pack.py` stages a local pack for publishing. It:
+- copies the pack;
+- strips local absolute paths from the manifest's `training` record;
+- re-verifies the model's size and SHA-256;
+- writes `SHA256SUMS`.
+
+It is an optional maintainer helper, run with Python 3 and nothing else. It is **not**
+needed to build or run `film-dust`.
+
+```sh
+python3 scripts/prepare-release-pack.py ~/work/packs/r4-mixed release/r4-mixed
+```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Third-party licences and the provenance of the training
+data are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
