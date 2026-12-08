@@ -1,9 +1,9 @@
 [package]
 name = "film-dust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Dust and hair detection for scanned monochrome film negatives: a pinned ONNX model pack run tile by tile over a scan's linear samples, with a contrast filter, in Rust (inference only)"
+description = "Dust and hair detection for scanned monochrome and colour film negatives: a pinned ONNX model pack run tile by tile over a scan's linear samples, with a contrast filter, in Rust (inference only)"
 license = "MIT"
 readme = "README.md"
 keywords = ["film", "scanning", "dust", "onnx", "photography"]

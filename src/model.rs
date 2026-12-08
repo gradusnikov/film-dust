@@ -67,8 +67,9 @@ impl DustModel {
         &self.pack
     }
 
-    /// Runs the network on one `[1, 1, height, width]` tensor and returns its
-    /// `[1, 1, height, width]` answer, each value checked finite and in 0 to 1.
+    /// Runs the network on one `[1, C, height, width]` planar tensor (`C` from the
+    /// pack's contract, 1 or 3) and returns its `[1, 1, height, width]` answer,
+    /// each value checked finite and in 0 to 1.
     pub fn run_tensor(
         &mut self,
         input: &[f32],
@@ -77,12 +78,16 @@ impl DustModel {
         cancel: Cancel<'_>,
     ) -> Result<Vec<f32>, Error> {
         crate::cancelled(cancel)?;
-        let expected_len = width
-            .checked_mul(height)
-            .ok_or_else(|| Error::Failed(format!("a tensor of {width} × {height} overflows")))?;
+        let channels = self.pack.contract.input.channels;
+        let expected_len = channels
+            .checked_mul(width)
+            .and_then(|n| n.checked_mul(height))
+            .ok_or_else(|| {
+                Error::Failed(format!("a tensor of {channels} × {width} × {height} overflows"))
+            })?;
         if input.len() != expected_len || expected_len == 0 {
             return Err(Error::Failed(format!(
-                "a tensor of {} values is not {width} × {height}",
+                "a tensor of {} values is not {channels} × {width} × {height}",
                 input.len()
             )));
         }
@@ -93,7 +98,8 @@ impl DustModel {
         let session = &mut self.session;
         let out = runtime::guarded(cancel, |options| {
             let tensor =
-                TensorRef::from_array_view(([1usize, 1, height, width], input)).map_err(failed)?;
+                TensorRef::from_array_view(([1usize, channels, height, width], input))
+                    .map_err(failed)?;
             let outputs = session
                 .run_with_options(ort::inputs![input_name.as_str() => tensor], options)
                 .map_err(failed)?;

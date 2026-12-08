@@ -263,8 +263,19 @@ fn predict(
     let scan = scanner::read(input, policy)?;
     let input_sha256 = file_sha256(input)?;
     let (w, h) = (scan.width as usize, scan.height as usize);
-    let values = intensity::from_samples(&scan.samples, scan.channels)
+    let intensity_values = intensity::from_samples(&scan.samples, scan.channels)
         .context("the scan's samples are not whole pixels")?;
+    let input_channels = model.pack().contract.input.channels;
+    let rgb_values;
+    let model_values: &[f32] = match input_channels {
+        1 => &intensity_values,
+        3 => {
+            rgb_values = intensity::rgb_from_samples(&scan.samples, scan.channels)
+                .context("the scan's samples are not whole pixels")?;
+            &rgb_values
+        }
+        other => bail!("unsupported model input channel count {other}"),
+    };
     let read_seconds = reading.elapsed().as_secs_f64();
 
     std::fs::create_dir_all(out)?;
@@ -277,9 +288,10 @@ fn predict(
     tiler::run(
         &mut model,
         tiler::Frame {
-            values: &values,
+            values: model_values,
             width: w,
             height: h,
+            channels: input_channels,
         },
         tiling,
         None,
@@ -303,7 +315,7 @@ fn predict(
     let inference_seconds = inference.elapsed().as_secs_f64();
 
     let filtering = Instant::now();
-    let found = operating::filter(&candidates, &values, w, h, op.min_contrast)?;
+    let found = operating::filter(&candidates, &intensity_values, w, h, op.min_contrast)?;
     drop(candidates);
     let filter_seconds = filtering.elapsed().as_secs_f64();
 
@@ -334,7 +346,7 @@ fn predict(
         outputs.insert("confidence.npy".into(), json!(file_sha256(&path)?));
     }
     let overlay_path = out.join("overlay.png");
-    save_atomic(&overlay(&values, &found.mask, w, h), &overlay_path)?;
+    save_atomic(&overlay(&intensity_values, &found.mask, w, h), &overlay_path)?;
     outputs.insert("overlay.png".into(), json!(file_sha256(&overlay_path)?));
     let write_seconds = writing.elapsed().as_secs_f64();
 
@@ -468,14 +480,46 @@ fn run_tensor(
     tiled: bool,
     args: &RuntimeArgs,
 ) -> Result<()> {
-    let (data, w, h) = read_frame(input)?;
+    let (shape, data) = npy::read::<f32>(input)?;
+    let (h, w, channels) = match shape[..] {
+        [h, w] => (h, w, 1),
+        [h, w, 3] => (h, w, 3),
+        _ => bail!("{} must be H×W or H×W×3, not {shape:?}", input.display()),
+    };
+    if w == 0 || h == 0 {
+        bail!("{} is empty", input.display());
+    }
+    if let Some(bad) = data.iter().find(|v| !v.is_finite()) {
+        bail!("{} holds {bad}", input.display());
+    }
     let mut model = args.load(pack_dir)?;
+    let expected = model.pack().contract.input.channels;
+    if channels != expected {
+        bail!(
+            "{} has {channels} channel(s), but the model expects {expected}",
+            input.display()
+        );
+    }
+    let planar: Vec<f32> = if channels == 3 {
+        let plane = w * h;
+        let mut buf = vec![0f32; 3 * plane];
+        let (r, gb) = buf.split_at_mut(plane);
+        let (g, b) = gb.split_at_mut(plane);
+        for (i, p) in data.as_chunks::<3>().0.iter().enumerate() {
+            r[i] = p[0];
+            g[i] = p[1];
+            b[i] = p[2];
+        }
+        buf
+    } else {
+        data
+    };
     let output = match tiled {
         true => {
             let tiling = model.pack().contract.tiling;
-            tiler::run_frame(&mut model, &data, w, h, tiling, None, &mut |_, _| {})?
+            tiler::run_frame_channels(&mut model, &planar, channels, w, h, tiling, None, &mut |_, _| {})?
         }
-        false => model.run_tensor(&data, w, h, None)?,
+        false => model.run_tensor(&planar, w, h, None)?,
     };
     npy::write(out, &[h, w], &output)
 }

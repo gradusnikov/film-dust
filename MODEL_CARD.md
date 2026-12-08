@@ -1,15 +1,23 @@
-# Model card: `film-dust-unet` 0.4.0-mixed (`r4-mixed`), operating point v1
+# Model card: `r8-rgb-syn` (v2, RGB + monochrome) & `r4-mixed` (v1)
 
 ## What it does
 
-The network finds dust, dirt and hairs on scans of **monochrome film negatives**. It
-works from the visible samples alone, without an infrared plane: traditional silver
-black-and-white film blocks infrared just as dust does. Its input is scanner intensity
-of the negative's linear transmission ([input contract](README.md#input-contract)).
-Its output is a confidence in 0 to 1 per pixel, at full resolution. It does not repair
+The network finds dust, dirt and hairs on scans of **monochrome and colour film
+negatives** from the visible samples alone, without an infrared plane.
+
+- **v2 (`r8-rgb-syn`, recommended):** takes 3-channel linear RGB transmission
+  (`scanner-rgb-transmission` v1; monochrome scans replicated to `[I, I, I]`). An
+  in-graph log-opponent layer converts RGB to `[L, log R − log G, log B − log G]`,
+  keeping monochrome on `[L, 0, 0]`, making opaque dust a pure shift in `L` with flat
+  local chroma, and turning a colour negative's orange mask into a constant chroma
+  offset.
+- **v1 (`r4-mixed`, still supported):** takes 1-channel scanner intensity
+  (`scanner-intensity-transmission` v1).
+
+Both output a confidence in 0 to 1 per pixel, at full resolution, and do not repair
 anything.
 
-The **v1 operating point** turns confidence into detections:
+The **default operating point** (v1 and v2) turns confidence into detections:
 
 1. confidence ≥ **0.5**;
 2. 8-connected components;
@@ -18,13 +26,13 @@ The **v1 operating point** turns confidence into detections:
 
 `film-dust predict` applies it by default. `--no-filter` drops step 3.
 
-| | |
-|---|---|
-| Architecture | U-Net, depth 4, base width 16; a fixed log of the transmission is the graph's first step; sigmoid output |
-| Format | ONNX opset 17, 7,859,301 bytes, SHA-256 `ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a` |
-| Pack | `rawmakase-film-dust-pack` v1; preprocessing `scanner-intensity-transmission` v1; tiles 512, overlap 64 |
-| Runtime | ONNX Runtime 1.23.2, CPU |
-| Training | 8,000 steps, seed 0, on 2 × 2,000 synthetic pairs (scanner-scale and camera-scale), 70% of defect shapes cut from FILM-AA's annotated dust, dirt and hair, the rest procedural; selected by dice on synthetic validation sets |
+| | v2 (`r8-rgb-syn`, release `v0.2.0`) | v1 (`r4-mixed`, release `v0.1.0`) |
+|---|---|---|
+| Architecture | 3-ch U-Net (depth 4, base 16); in-graph log-opponent transform; sigmoid output | 1-ch U-Net (depth 4, base 16); in-graph log transform; sigmoid output |
+| Format | ONNX opset 17, 7,862,302 bytes, SHA-256 `902e6c9baf450112b16b7606130d7dfcfe9781e4a2fecf68074a8e2021255ab5` | ONNX opset 17, 7,859,301 bytes, SHA-256 `ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a` |
+| Pack | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-intensity-transmission` v1; tiles 512, overlap 64 |
+| Runtime | ONNX Runtime 1.23.2, CPU | ONNX Runtime 1.23.2, CPU |
+| Training | Warm-started from `r4-mixed` (log-luma channel copied, chroma zeroed), 3,500 steps (`best.pt`), balanced 4 × 2,000 mono + colour synthetic pairs (scanner + camera scales, 70% FILM-AA shapes), `channel_exposure`, `chroma_dropout`, `channel_permute`; macro-dice selected with per-set guards | 8,000 steps, seed 0, 2 × 2,000 mono synthetic pairs (scanner + camera scales, 70% FILM-AA shapes) |
 
 ## Training data
 
@@ -52,11 +60,22 @@ private and are not distributed.
 to ignore. The scorer counts the **254** components (61 HP5, 193 camera) that are clear
 of region edges and ignored pixels.
 
-| | HP5 recall | HP5 false / MP | Camera recall | Camera false / MP |
-|---|---|---|---|---|
-| **v1** (r4-mixed, contrast ≥ 4) | 0.672 | 9.6 | 0.782 | 22.9 |
-| r4-mixed, no filter | 0.738 | 16.2 | 0.803 | 29.5 |
-| Difference-of-Gaussians baseline | 0.885 | 889 | 0.446 | 894 |
+| | HP5 recall | HP5 false / MP | Camera recall | Camera false / MP | Eyes (/140) |
+|---|---|---|---|---|---|
+| **v2** (`r8-rgb-syn`, 3-ch, contrast ≥ 4) | **0.672** | **7.2** | **0.782** | **20.7** | **11 (873 px)** |
+| `r8-rgb-syn`, no filter | 0.721 | 10.7 | 0.798 | 27.2 | 16 (1,039 px) |
+| **v1** (`r4-mixed`, 1-ch, contrast ≥ 4) | 0.672 | 9.6 | 0.782 | 22.9 | 11 (904 px) |
+| `r4-mixed`, no filter | 0.738 | 16.2 | 0.803 | 29.5 | 16 (1,166 px) |
+| Difference-of-Gaussians baseline | 0.885 | 889 | 0.446 | 894 | — |
+
+**Exploratory colour check** (11 zero-shot held-out Kodak Gold 200 IR-labelled frames,
+178.15 MP, 48 defects, same roll — not yet an independent multi-stock generalization
+claim):
+
+| Model (contrast ≥ 4) | Comp. recall | False comps / MP | FP px / MP |
+|---|---|---|---|
+| **v2** (`r8-rgb-syn`, 3-ch) | 0.958 (46/48) | **84.6** | **2,749.7** |
+| v1 (`r4-mixed`, 1-ch) | 0.958 (46/48) | 95.2 | 3,161.4 |
 
 The filter's effect:
 - It removes about 40% of HP5 false detections and 22% of camera ones, for 6.6 and 2
@@ -94,12 +113,10 @@ and catchlights painted. Of the regions with eye pixels:
 - r4-mixed without the filter touches **15 of 135** (1,995 px), mostly catchlights;
 - with the v1 filter, **11 of 135** (1,707 px).
 
-**Parity.** This repository's native path matches the pipeline the numbers above came
-from (see [README](README.md#verification)):
-- tiled inference is bit-identical to RAWmakase's native output and within 2.2 × 10⁻⁵
-  of PyTorch;
-- the contrast filter is bit-identical to the SciPy reference on full frames, with
-  0 mask differences.
+- **Parity.** Both `v1` and `v2` match PyTorch through native ONNX Runtime within
+  3.0 × 10⁻⁵ max abs difference and 0 threshold flips (including a 901 × 1203 real
+  Kodak Gold crop for `v2`). The contrast filter is bit-identical to the SciPy
+  reference on full frames, with 0 mask differences.
 
 ## Intended use and limits
 
