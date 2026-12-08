@@ -69,7 +69,7 @@ The validation labels miss faint specks, so "false" overstates false repairs. In
 blinded spot-check, people judged these detections real dust:
 - 57% of the HP5 detections scored false;
 - 37% of the camera ones;
-- 0% of random clean points.
+- 10% of random clean points (2 of 20; 10 more were judged unsure), the control.
 
 For r4-mixed without the filter, that puts true false repairs at about 5–7 per MP on
 HP5 and 12–19 on camera scans.
