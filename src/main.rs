@@ -163,7 +163,11 @@ fn run(cli: Cli) -> Result<()> {
             for input in inputs {
                 let value = match scanner::inspect(&input) {
                     Ok(i) => {
-                        let readable = i.within_contract || assume_linear_negative;
+                        let policy = match assume_linear_negative {
+                            true => Policy::AssumeLinearNegative,
+                            false => Policy::Contract,
+                        };
+                        let readable = i.readable(policy);
                         let mut v = serde_json::to_value(&i)?;
                         v["readable"] = json!(readable);
                         v
@@ -257,7 +261,7 @@ fn predict(
 
     let reading = Instant::now();
     let scan = scanner::read(input, policy)?;
-    let input_sha256 = film_dust::contract::sha256_hex(&std::fs::read(input)?);
+    let input_sha256 = file_sha256(input)?;
     let (w, h) = (scan.width as usize, scan.height as usize);
     let values = intensity::from_samples(&scan.samples, scan.channels)
         .context("the scan's samples are not whole pixels")?;
@@ -329,10 +333,9 @@ fn predict(
         npy::write(&path, &[h, w], &floats)?;
         outputs.insert("confidence.npy".into(), json!(file_sha256(&path)?));
     }
-    save_atomic(
-        &overlay(&values, &found.mask, w, h),
-        &out.join("overlay.png"),
-    )?;
+    let overlay_path = out.join("overlay.png");
+    save_atomic(&overlay(&values, &found.mask, w, h), &overlay_path)?;
+    outputs.insert("overlay.png".into(), json!(file_sha256(&overlay_path)?));
     let write_seconds = writing.elapsed().as_secs_f64();
 
     let pack = model.pack();
@@ -403,7 +406,7 @@ fn predict(
 }
 
 fn file_sha256(path: &Path) -> Result<String> {
-    Ok(film_dust::contract::sha256_hex(&std::fs::read(path)?))
+    film_dust::contract::file_sha256_hex(path).with_context(|| path.display().to_string())
 }
 
 /// A positive rendering of the negative's intensity with detections in red, reduced

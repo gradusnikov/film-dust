@@ -210,6 +210,27 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The lowercase hex SHA-256 of the file at `path`, read in a stream rather than
+/// whole.
+pub fn file_sha256_hex(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +270,16 @@ mod tests {
     fn pack(dir: &Path, contract: &Contract, model: &[u8]) {
         std::fs::write(dir.join("model.onnx"), model).unwrap();
         std::fs::write(dir.join(MANIFEST), serde_json::to_string(contract).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_streamed_file_digest_is_the_whole_file_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.bin");
+        let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(file_sha256_hex(&path).unwrap(), sha256_hex(&bytes));
+        assert!(file_sha256_hex(&dir.path().join("missing")).is_err());
     }
 
     #[test]

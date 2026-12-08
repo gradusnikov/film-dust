@@ -223,6 +223,9 @@ impl Frame<'_> {
 /// The index an axis of `n` samples reads at position `i`: SciPy's `reflect`,
 /// symmetric about the edges with the edge sample repeated, periodic further out.
 pub fn reflect(i: isize, n: usize) -> usize {
+    if n <= 1 {
+        return 0;
+    }
     let period = 2 * n as isize;
     let m = i.rem_euclid(period);
     if m >= n as isize {
@@ -235,7 +238,13 @@ pub fn reflect(i: isize, n: usize) -> usize {
 /// The half of a normalized Gaussian kernel of `sigma` from its centre out
 /// (`[w0, w1, …, wr]`, `r = ⌊truncate·σ + ½⌋`), as SciPy computes it: `exp(−½/σ² ·
 /// x²)` over `−r..=r`, divided by its sum taken as NumPy's pairwise sum takes it.
-pub fn gaussian_kernel(sigma: f64) -> Vec<f64> {
+/// Only for the filter's own σ ([`GRAIN_SMOOTH`], [`GRAIN_WINDOW`]): kernels of at
+/// most 128 taps, which NumPy sums in one block.
+pub(crate) fn gaussian_kernel(sigma: f64) -> Vec<f64> {
+    debug_assert!(
+        sigma > 0. && (2. * (TRUNCATE * sigma + 0.5).floor() + 1.) <= 128.,
+        "σ = {sigma} is not one of the filter's"
+    );
     let radius = (TRUNCATE * sigma + 0.5) as isize;
     let a = -0.5 / (sigma * sigma);
     let full: Vec<f64> = (-radius..=radius)
@@ -507,6 +516,10 @@ mod tests {
             ]
         );
         assert!((-5..5).all(|i| reflect(i, 1) == 0));
+        assert!(
+            (-5..5).all(|i| reflect(i, 0) == 0),
+            "an empty axis never divides by zero"
+        );
     }
 
     /// The kernels are SciPy's, bit for bit (`scipy.ndimage._filters._gaussian_kernel1d`,

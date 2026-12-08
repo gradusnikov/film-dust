@@ -125,7 +125,7 @@ pub fn run(
         width,
         height,
     } = frame;
-    if width == 0 || height == 0 || image.len() != width * height {
+    if width == 0 || height == 0 || width.checked_mul(height) != Some(image.len()) {
         return Err(Error::Failed(format!(
             "an image of {} values is not {width} × {height}",
             image.len()
@@ -220,7 +220,16 @@ pub fn run_frame(
     cancel: Cancel<'_>,
     progress: Progress<'_>,
 ) -> Result<Vec<f32>, Error> {
-    let mut out = vec![0f32; width * height];
+    let size = width
+        .checked_mul(height)
+        .filter(|n| *n == image.len() && *n > 0)
+        .ok_or_else(|| {
+            Error::Failed(format!(
+                "an image of {} values is not {width} × {height}",
+                image.len()
+            ))
+        })?;
+    let mut out = vec![0f32; size];
     let frame = Frame {
         values: image,
         width,
@@ -316,6 +325,28 @@ mod tests {
                 |_, _| {},
             );
             assert!(matches!(r, Err(Error::Failed(_))), "{tile}/{overlap}");
+        }
+    }
+
+    #[test]
+    fn sizes_whose_product_overflows_are_refused() {
+        let img = image(4, 4);
+        for (w, h) in [(usize::MAX, 2), (2, usize::MAX), (0, 16), (3, 4)] {
+            let r = run_frame(&mut Identity, &img, w, h, TILING, None, &mut |_, _| {});
+            assert!(matches!(r, Err(Error::Failed(_))), "{w} × {h}");
+            let r = run(
+                &mut Identity,
+                Frame {
+                    values: &img,
+                    width: w,
+                    height: h,
+                },
+                TILING,
+                None,
+                &mut |_, _| {},
+                |_, _| {},
+            );
+            assert!(matches!(r, Err(Error::Failed(_))), "{w} × {h}");
         }
     }
 

@@ -70,10 +70,24 @@ pub struct Inspection {
     pub icc_profile: bool,
     pub declared_linear: bool,
     pub negative: Option<bool>,
-    /// Whether the file is within the strict input contract.
+    /// Whether the file is within the strict input contract: its declared facts and
+    /// its sample layout both.
     pub within_contract: bool,
-    /// Why it is not, when it is not.
+    /// Why it is not, when it is not: [`Inspection::format_failures`] and the facts
+    /// it fails to declare.
     pub contract_failures: Vec<String>,
+    /// Why its samples can't be read at all, whatever is assumed of them (not 16-bit
+    /// unsigned integer grey or RGB, too large, or a DNG raw image that is
+    /// compressed, tiled, planar or rescaled); empty when they can.
+    pub format_failures: Vec<String>,
+}
+
+impl Inspection {
+    /// Whether [`read`] reads the file under `policy`.
+    pub fn readable(&self, policy: Policy) -> bool {
+        self.format_failures.is_empty()
+            && (self.within_contract || policy == Policy::AssumeLinearNegative)
+    }
 }
 
 /// A scan's own samples, turned upright.
@@ -171,7 +185,9 @@ fn inspection(opened: &mut Opened) -> Result<Inspection> {
         5..=8 => (height, width),
         _ => (width, height),
     };
-    let contract_failures = facts.contract_failures();
+    let format_failures = format_failures(tiff, page, raw.is_some(), orientation);
+    let mut contract_failures = format_failures.clone();
+    contract_failures.extend(facts.contract_failures());
     Ok(Inspection {
         format: if raw.is_some() {
             Format::Dng
@@ -190,13 +206,82 @@ fn inspection(opened: &mut Opened) -> Result<Inspection> {
         negative: facts.negative,
         within_contract: contract_failures.is_empty(),
         contract_failures,
+        format_failures,
     })
+}
+
+/// Why the samples of `page` (the DNG raw directory when `dng`) can't be read.
+fn format_failures(tiff: &mut Tiff, page: &Ifd, dng: bool, orientation: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    let width = tiff.number(page, tag::WIDTH).unwrap_or(0);
+    let height = tiff.number(page, tag::HEIGHT).unwrap_or(0);
+    let channels = tiff.number(page, tag::SAMPLES).unwrap_or(1);
+    let bits = page
+        .entries
+        .get(&tag::BITS)
+        .and_then(|e| tiff.numbers(e, 16))
+        .unwrap_or_else(|| vec![1]);
+    if !matches!(channels, 1 | 3) {
+        out.push(format!(
+            "it has {channels} samples per pixel; only grey (1) or RGB (3) is read"
+        ));
+    }
+    if bits.len() as u64 != channels || bits.iter().any(|b| *b != 16) {
+        out.push(format!(
+            "its samples are {bits:?} bits; only 16-bit samples are read"
+        ));
+    }
+    let unsigned = match page.entries.get(&tag::SAMPLE_FORMAT) {
+        Some(e) => tiff
+            .numbers(e, 16)
+            .is_some_and(|v| v.iter().all(|f| *f == 1)),
+        None => true,
+    };
+    if !unsigned {
+        out.push("its samples are not unsigned integers".into());
+    }
+    if checked_size(width, height, channels.max(1)).is_none() {
+        out.push(format!(
+            "its size {width} × {height} is empty or over {MAX_PIXELS} pixels"
+        ));
+    }
+    if !(1..=8).contains(&orientation) {
+        out.push(format!(
+            "its orientation {orientation} is not a TIFF orientation"
+        ));
+    }
+    if dng {
+        if let Some(t) = RESCALING.iter().find(|t| page.entries.contains_key(t)) {
+            out.push(format!(
+                "its raw image has tag {t}, which rescales or crops its samples"
+            ));
+        }
+        if page.entries.contains_key(&tag::TILE_WIDTH) {
+            out.push("its raw image is tiled".into());
+        }
+        let compression = tiff.number(page, tag::COMPRESSION).unwrap_or(1);
+        if compression != 1 {
+            out.push(format!("its raw image is compressed ({compression})"));
+        }
+        let planar = tiff.number(page, tag::PLANAR).unwrap_or(1);
+        if planar != 1 {
+            out.push("its raw image's samples are not interleaved".into());
+        }
+    }
+    out
 }
 
 /// The scanner samples of the TIFF or DNG at `path` ([module docs](self)).
 pub fn read(path: &Path, policy: Policy) -> Result<ScannerSamples> {
     let mut opened = open(path)?;
     let inspection = inspection(&mut opened)?;
+    if !inspection.format_failures.is_empty() {
+        bail!(
+            "{}'s samples can't be read: {}",
+            path.display(),
+            inspection.format_failures.join("; ")
+        );
+    }
     if !inspection.within_contract && policy == Policy::Contract {
         bail!(
             "{} is outside the input contract (a linear 16-bit SilverFast scan of a negative): {}. \
@@ -475,6 +560,29 @@ mod tests {
     }
 
     #[test]
+    fn compressed_or_8_bit_raw_images_are_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        for (extra, why) in [
+            (vec![short(tag::COMPRESSION, 7)], "compressed"),
+            (vec![short(tag::BITS, 8)], "16-bit"),
+            (vec![short(tag::SAMPLES, 4)], "samples per pixel"),
+        ] {
+            let path = dng_file(dir.path(), "Yes", 1, &extra);
+            let inspected = inspect(&path).unwrap();
+            assert!(
+                inspected.format_failures.iter().any(|f| f.contains(why)),
+                "{why}: {:?}",
+                inspected.format_failures
+            );
+            assert!(!inspected.within_contract);
+            let err = read(&path, Policy::AssumeLinearNegative)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("can't be read"), "{err}");
+        }
+    }
+
+    #[test]
     fn rescaling_tags_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dng_file(dir.path(), "Yes", 1, &[short(50717, 65535)]);
@@ -482,6 +590,12 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("50717"), "{err}");
+        let inspected = inspect(&path).unwrap();
+        assert!(
+            !inspected.within_contract,
+            "a valid SilverFast declaration is not enough"
+        );
+        assert!(!inspected.readable(Policy::AssumeLinearNegative));
     }
 
     #[test]
@@ -534,11 +648,37 @@ mod tests {
         assert_eq!(scan.samples, [100, 200, 300, 65535, 0, 3]);
         assert!(!scan.inspection.within_contract);
 
+        let plain = inspect(&path).unwrap();
+        assert!(plain.format_failures.is_empty());
+        assert!(!plain.readable(Policy::Contract));
+        assert!(plain.readable(Policy::AssumeLinearNegative));
+
         let eight = dir.path().join("eight.tif");
         image::RgbImage::new(2, 2).save(&eight).unwrap();
         let err = read(&eight, Policy::AssumeLinearNegative)
             .unwrap_err()
             .to_string();
         assert!(err.contains("16-bit"), "{err}");
+        let inspected = inspect(&eight).unwrap();
+        assert!(!inspected.within_contract);
+        assert!(!inspected.readable(Policy::AssumeLinearNegative));
+        assert!(
+            inspected
+                .format_failures
+                .iter()
+                .any(|f| f.contains("16-bit")),
+            "{:?}",
+            inspected.format_failures
+        );
+
+        let rgba = dir.path().join("rgba.tif");
+        image::ImageBuffer::<image::Rgba<u16>, _>::new(2, 2)
+            .save(&rgba)
+            .unwrap();
+        assert!(
+            !inspect(&rgba)
+                .unwrap()
+                .readable(Policy::AssumeLinearNegative)
+        );
     }
 }

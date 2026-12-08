@@ -69,7 +69,8 @@ def main(argv: list[str]) -> int:
         sys.exit(f"{model_path} is {size} bytes, SHA-256 {digest}: not what the manifest pins")
 
     replaced: list[str] = []
-    manifest["training"] = scrub(manifest.get("training"), replaced)
+    if "training" in manifest:
+        manifest["training"] = scrub(manifest["training"], replaced)
     text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     leftover = [s for s in re.findall(r'"([^"]*)"', text) if ABSOLUTE.match(s)]
     leftover += [m for m in ("/home/", "/Users/", "/mnt/", "/root/", ":\\\\Users") if m in text]

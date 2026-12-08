@@ -65,7 +65,10 @@ impl Element for u8 {
 
 /// Writes `data` of `shape` to `path`.
 pub fn write<T: Element>(path: &Path, shape: &[usize], data: &[T]) -> Result<()> {
-    let count: usize = shape.iter().product();
+    let count = shape
+        .iter()
+        .try_fold(1usize, |a, d| a.checked_mul(*d))
+        .context("the shape's size overflows")?;
     if count != data.len() {
         bail!("{} values are not of shape {shape:?}", data.len());
     }
@@ -84,7 +87,8 @@ pub fn write<T: Element>(path: &Path, shape: &[usize], data: &[T]) -> Result<()>
     header.push('\n');
     let mut out = Vec::with_capacity(10 + header.len() + data.len() * T::SIZE);
     out.extend_from_slice(b"\x93NUMPY\x01\x00");
-    out.extend_from_slice(&(header.len() as u16).to_le_bytes());
+    let header_len = u16::try_from(header.len()).context("the .npy header is too long")?;
+    out.extend_from_slice(&header_len.to_le_bytes());
     out.extend_from_slice(header.as_bytes());
     for v in data {
         v.put(&mut out);
@@ -129,15 +133,19 @@ pub fn read<T: Element>(path: &Path) -> Result<(Vec<usize>, Vec<T>)> {
         bail!("{} is not a .npy file", path.display());
     }
     let (header_len, start) = match bytes[6] {
-        1 => (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10),
+        1 => (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10usize),
         2 | 3 if bytes.len() >= 12 => (
             u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
             12,
         ),
         v => bail!("{}: .npy version {v} is not read", path.display()),
     };
-    let header = std::str::from_utf8(bytes.get(start..start + header_len).unwrap_or_default())
-        .context("the .npy header is not text")?;
+    let body_start = start
+        .checked_add(header_len)
+        .filter(|end| *end <= bytes.len())
+        .with_context(|| format!("{}: the .npy header is cut off", path.display()))?;
+    let header =
+        std::str::from_utf8(&bytes[start..body_start]).context("the .npy header is not text")?;
     let field = |key: &str| -> Option<&str> {
         let at = header.find(&format!("'{key}':"))? + key.len() + 3;
         Some(header[at..].trim_start())
@@ -166,7 +174,7 @@ pub fn read<T: Element>(path: &Path) -> Result<(Vec<usize>, Vec<T>)> {
         .iter()
         .try_fold(T::SIZE, |a, d| a.checked_mul(*d))
         .context("the shape's size overflows")?;
-    let body = &bytes[start + header_len..];
+    let body = &bytes[body_start..];
     if body.len() != size {
         bail!(
             "{} holds {} bytes for shape {shape:?}",
@@ -188,6 +196,43 @@ mod tests {
             partial_path(Path::new("/x/confidence.tif")),
             Path::new("/x/confidence.partial.tif")
         );
+    }
+
+    #[test]
+    fn cut_off_or_oversized_headers_are_errors_not_panics() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.npy");
+        // Version 1 claiming a 1000-byte header in a 20-byte file.
+        let mut v1 = b"\x93NUMPY\x01\x00".to_vec();
+        v1.extend_from_slice(&1000u16.to_le_bytes());
+        v1.extend_from_slice(b"{'descr': ");
+        std::fs::write(&path, &v1).unwrap();
+        let err = read::<f32>(&path).unwrap_err().to_string();
+        assert!(err.contains("cut off"), "{err}");
+        // Version 2 claiming a header of u32::MAX bytes.
+        let mut v2 = b"\x93NUMPY\x02\x00".to_vec();
+        v2.extend_from_slice(&u32::MAX.to_le_bytes());
+        std::fs::write(&path, &v2).unwrap();
+        assert!(read::<f32>(&path).is_err());
+        // A shape whose size overflows.
+        let header =
+            "{'descr': '<f4', 'fortran_order': False, 'shape': (18446744073709551615, 2), }\n";
+        let mut v3 = b"\x93NUMPY\x01\x00".to_vec();
+        v3.extend_from_slice(&(header.len() as u16).to_le_bytes());
+        v3.extend_from_slice(header.as_bytes());
+        std::fs::write(&path, &v3).unwrap();
+        let err = read::<f32>(&path).unwrap_err().to_string();
+        assert!(err.contains("overflows"), "{err}");
+        // A malformed shape.
+        let header = "{'descr': '<f4', 'fortran_order': False, 'shape': ), }\n";
+        let mut v4 = b"\x93NUMPY\x01\x00".to_vec();
+        v4.extend_from_slice(&(header.len() as u16).to_le_bytes());
+        v4.extend_from_slice(header.as_bytes());
+        std::fs::write(&path, &v4).unwrap();
+        assert!(read::<f32>(&path).is_err());
+        // Writing refuses a shape whose size overflows or doesn't match.
+        assert!(write::<u8>(&path, &[usize::MAX, 2], &[]).is_err());
+        assert!(write::<u8>(&path, &[2, 2], &[0; 3]).is_err());
     }
 
     #[test]
