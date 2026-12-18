@@ -15,13 +15,14 @@ from.
   or `onnxruntime.dll` beside `film-dust` must include ONNX Runtime's `LICENSE` and
   its `ThirdPartyNotices.txt`, both found in the official release archives.
 
-## FILM-AA and FilmDamageSimulator (training data behind `r14-gated`, `r8-rgb-syn` and `r4-mixed`)
+## FILM-AA and FilmDamageSimulator (training data behind `r15-ultra`, `r14-gated`, `r8-rgb-syn` and `r4-mixed`)
 
-The `r14-gated` (v3), `r8-rgb-syn` (v2) and `r4-mixed` (v1) weights all derive from
-synthetic training pairs in which 70% of defect shapes are cut from the FILM-AA
-dataset's annotated dust, dirt and hair (`r8-rgb-syn` was warm-started from `r4-mixed`,
-and `r14-gated` freezes `r8-rgb-syn` as its base and composites training-partition
-FILM-AA shapes onto real clean film crops for its colour refiner).
+The `r15-ultra` (v4), `r14-gated` (v3), `r8-rgb-syn` (v2) and `r4-mixed` (v1) weights
+all derive from synthetic training pairs in which 70% of defect shapes are cut from the
+FILM-AA dataset's annotated dust, dirt and hair (`r8-rgb-syn` was warm-started from
+`r4-mixed`, and `r15-ultra` / `r14-gated` freeze `r8-rgb-syn` as their base and
+composite training-partition FILM-AA shapes onto real clean film crops for their colour
+refiners).
 
 - D. Ivanova, J. Williamson, P. Henderson, *Simulating analogue film damage to analyse
   and improve artefact restoration on high-resolution scans*, Computer Graphics Forum
@@ -31,8 +32,8 @@ FILM-AA shapes onto real clean film crops for its colour refiner).
   The Figshare record has **no separate licence field**. The authors' repository is
   MIT-licensed. The dataset's own terms for training and for distributing weights
   derived from it are therefore not stated separately. Anyone redistributing the
-  `r14-gated`, `r8-rgb-syn` or `r4-mixed` weights should cite the paper above, and
-  should decide for themselves whether that is enough for their use.
+  `r15-ultra`, `r14-gated`, `r8-rgb-syn` or `r4-mixed` weights should cite the paper
+  above, and should decide for themselves whether that is enough for their use.
 - No FILM-AA images, masks or derived shapes are in this repository; the weights
   are not in it either.
 - **Alternative:** the `r4-procedural` pack was trained on procedural shapes only:

@@ -14,9 +14,10 @@ grain.
   manifest before it is loaded. The pack contract is shared with
   RAWmakase (`pch/rawmakase`).
 
-The v3 (`r14-gated`, recommended), v2 (`r8-rgb-syn`) and v1 (`r4-mixed`) models, their
-evaluation and their limits are in [MODEL_CARD.md](MODEL_CARD.md). In short, treat
-their output as suggestions to preview and confirm, not automatic repairs.
+The v4 (`r15-ultra`, recommended), v3 (`r14-gated`), v2 (`r8-rgb-syn`) and v1
+(`r4-mixed`) models, their evaluation and their limits are in
+[MODEL_CARD.md](MODEL_CARD.md). In short, treat their output as suggestions to preview
+and confirm, not automatic repairs.
 
 ## Setup
 
@@ -41,23 +42,23 @@ their output as suggestions to preview and confirm, not automatic repairs.
 
 3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`
    (with `SHA256SUMS`). Weights are never committed to this repository. Download the
-   recommended v3 (`r14-gated`, RGB + monochrome) pack from Hugging Face or from
-   GitHub Releases:
+   recommended v4 (`r15-ultra`, RGB + monochrome, 8.11 MB) pack from Hugging Face or
+   from GitHub Releases:
 
    ```sh
    # Hugging Face (https://huggingface.co/wgradkowski/film-dust)
-   hf download wgradkowski/film-dust --local-dir packs/r14-gated
-   (cd packs/r14-gated && sha256sum -c SHA256SUMS)
+   hf download wgradkowski/film-dust --local-dir packs/r15-ultra
+   (cd packs/r15-ultra && sha256sum -c SHA256SUMS)
    ```
 
-   Or download `film-dust-r14-gated-v3.tar.gz` (or earlier `v0.2.0` / `v0.1.0` packs)
-   from <https://github.com/gradusnikov/film-dust/releases>.
+   Or download `film-dust-r15-ultra-v4.tar.gz` (or earlier `v0.3.0` / `v0.2.0` / `v0.1.0`
+   packs) from <https://github.com/gradusnikov/film-dust/releases>.
 
 ## Usage
 
 ```sh
 film-dust inspect scan.tif
-film-dust predict scan.tif --model packs/r14-gated --out out/scan
+film-dust predict scan.tif --model packs/r15-ultra --out out/scan
 ```
 
 `predict` writes into `--out`:
@@ -116,12 +117,12 @@ These two exist for parity checks and integration tests.
   orientation, at full resolution, with no crop, inversion or edit. Polarity is the
   negative's transmission, so dust is darker.
 - **Model input** depends on the pack's preprocessing contract:
-  - **v3 / v2 (`scanner-rgb-transmission` v1, recommended):** three planar linear RGB
-    channels `[R, G, B]`, each sample divided by `65535` in `f32`; grayscale scans are
-    replicated to `[I, I, I]`. An in-graph log-opponent layer converts RGB to
-    `[L, log R − log G, log B − log G]`. In v3 (`r14-gated`), an in-graph chroma gate
-    routes monochrome scans bit-identically through the v2 base while activating a
-    multi-scale dilated context refiner on colour negatives.
+  - **v4 / v3 / v2 (`scanner-rgb-transmission` v1, recommended):** three planar linear
+    RGB channels `[R, G, B]`, each sample divided by `65535` in `f32`; grayscale scans
+    are replicated to `[I, I, I]`. An in-graph log-opponent layer converts RGB to
+    `[L, log R − log G, log B − log G]`. In v4 (`r15-ultra`) and v3 (`r14-gated`), an
+    in-graph chroma gate routes monochrome scans bit-identically through the v2 base
+    while activating a dilated context colour refiner on colour negatives.
   - **v1 (`scanner-intensity-transmission` v1):** one-channel scanner intensity,
     `(r + g + b) / (3 × 65535)` for RGB and `v / 65535` for grayscale, in `f32`.
 
@@ -142,10 +143,10 @@ format is `rawmakase-film-dust-pack`, version 1. Unknown fields are refused.
 {
   "format": "rawmakase-film-dust-pack",
   "format_version": 1,
-  "id": "r14-gated",
+  "id": "r15-ultra",
   "version": "1",
-  "model": { "file": "model.onnx", "size_bytes": 11823248,
-             "sha256": "259ee697144e0b2aa082945d5f1f476fe3c6283f0b82c799bdd9305dc3ebcd96" },
+  "model": { "file": "model.onnx", "size_bytes": 8113899,
+             "sha256": "6bb66957445bd1f296def878057267672c2332b63e013974bf7f0927e6a5a073" },
   "input":  { "name": "rgb",        "channels": 3 },
   "output": { "name": "confidence", "channels": 1 },
   "preprocessing": { "name": "scanner-rgb-transmission", "version": 1 },
@@ -246,16 +247,22 @@ training tools (`<case>.input.npy` and the reference `<case>.native.npy`):
 
 ```sh
 export FILM_DUST_ORT_LIB=/path/to/libonnxruntime.so.1.23.2
-film-dust run-tensor --model packs/r14-gated --input packs/r14-gated/parity/odd_frame.input.npy \
+film-dust run-tensor --model packs/r15-ultra --input packs/r15-ultra/parity/odd_frame.input.npy \
     --out /tmp/odd_frame.npy --tiled
 # compare /tmp/odd_frame.npy with parity/odd_frame.native.npy
 ```
 
 Measured with ONNX Runtime 1.23.2 on Linux x86-64:
-- **v3 (`r14-gated`, 3-channel) tiled inference** on the `512²`, `533 × 777`,
+- **v4 (`r15-ultra`, 3-channel) tiled inference** on the `512²`, `533 × 777`,
   `37 × 100`, `100 × 137` (monochrome) and `901 × 1203` (real Kodak Gold crop) cases
-  matches PyTorch within `2.95 × 10⁻⁵` with 0 threshold flips, and is bit-identical
-  (`0.00e+00`) to v2 on monochrome inputs through ONNX Runtime.
+  matches PyTorch within `2.48 × 10⁻⁵` with 0 threshold flips, and is bit-identical
+  (`0.00e+00`) to v2 on monochrome inputs through ONNX Runtime. On a full 18.6 MP
+  (5280 × 3520, 96 tiles) colour negative TIFF, `film-dust predict` (8 threads, CPU
+  arena + memory pattern enabled) completes in **12.3 s** (748 MB peak RSS) vs 14.8 s
+  (838 MB) for v3 (`r14-gated`) and 10.5 s (731 MB) for v2 (`r8-rgb-syn`).
+- **v3 (`r14-gated`, 3-channel) tiled inference** on the same 5 cases matches PyTorch
+  within `2.95 × 10⁻⁵` with 0 threshold flips, and is bit-identical (`0.00e+00`) to v2
+  on monochrome inputs through ONNX Runtime.
 - **v2 (`r8-rgb-syn`, 3-channel) tiled inference** on the same 5 cases is bit-identical
   to RAWmakase's native output, and within `2.97 × 10⁻⁵` of PyTorch with 0 threshold
   flips.
@@ -281,7 +288,7 @@ It is an optional maintainer helper, run with Python 3 and nothing else. It is *
 needed to build or run `film-dust`.
 
 ```sh
-python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r14-gated release/r14-gated
+python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r15-ultra release/r15-ultra
 ```
 
 ## Licence
