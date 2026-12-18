@@ -52,7 +52,7 @@ pub struct OperatingPoint {
 }
 
 impl OperatingPoint {
-    /// The v1 operating point frozen with the `r4-mixed` pack.
+    /// The default operating point (frozen with `r4-mixed` v1 and kept for `r8-rgb-syn` v2).
     pub const V1: Self = Self {
         threshold: 0.5,
         min_contrast: Some(4.),

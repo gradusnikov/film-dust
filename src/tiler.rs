@@ -35,7 +35,8 @@ pub fn positions(n: usize, tile: usize, overlap: usize) -> Result<Vec<usize>, Er
     let stride = tile - overlap;
     let mut out = Vec::new();
     let mut x = 0;
-    while x + tile < n {
+    // `n > tile` here, so comparing against `n - tile` cannot overflow `x + tile`.
+    while x < n - tile {
         out.push(x);
         x += stride;
     }
@@ -134,11 +135,14 @@ pub fn run(
     let Tiling { tile, overlap } = tiling;
     // The contract's rule, checked here too: this is public, and a tiling that breaks
     // it would never finish (a zero stride) or blend wrongly.
-    if tile == 0 || overlap * 2 >= tile {
+    if tile == 0 || overlap.saturating_mul(2) >= tile {
         return Err(Error::Failed(format!(
             "tiles of {tile} pixels overlapping by {overlap}: the overlap must be under half a tile"
         )));
     }
+    let tile_pixels = tile
+        .checked_mul(tile)
+        .ok_or_else(|| Error::Failed(format!("a tile of {tile} × {tile} overflows")))?;
     let Frame {
         values: image,
         width,
@@ -203,11 +207,10 @@ pub fn run(
             crate::cancelled(cancel)?;
             let input = tile_input_channels(image, channels, width, height, x0, y0, tile);
             let output = model.run(&input, tile, cancel)?;
-            if output.len() != tile * tile {
+            if output.len() != tile_pixels {
                 return Err(Error::OutputInvalid(format!(
-                    "a tile answered {} values, expected {}",
-                    output.len(),
-                    tile * tile
+                    "a tile answered {} values, expected {tile_pixels}",
+                    output.len()
                 )));
             }
             if let Some(bad) = output.iter().find(|v| !(0. ..=1.).contains(*v)) {
@@ -352,7 +355,7 @@ mod tests {
     #[test]
     fn a_tiling_against_the_contract_is_refused_not_run() {
         let img = image(40, 40);
-        for (tile, overlap) in [(0, 0), (16, 8), (16, 16), (16, 20)] {
+        for (tile, overlap) in [(0, 0), (16, 8), (16, 16), (16, 20), (64, usize::MAX)] {
             let r = run(
                 &mut Identity,
                 Frame {

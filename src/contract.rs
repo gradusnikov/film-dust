@@ -35,6 +35,8 @@ pub const PREPROCESSING_RGB_VERSION: u32 = 1;
 /// The largest tile side accepted from a manifest, and the smallest.
 const MAX_TILE: usize = 2048;
 const MIN_TILE: usize = 32;
+/// The largest manifest file read into memory (16 MiB).
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A pack's manifest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,7 +82,7 @@ pub struct Tensor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preprocessing {
-    /// [`PREPROCESSING`].
+    /// [`PREPROCESSING`] or [`PREPROCESSING_RGB`].
     pub name: String,
     pub version: u32,
 }
@@ -133,12 +135,12 @@ impl Contract {
             ));
         }
         let Tiling { tile, overlap } = self.tiling;
-        if !(MIN_TILE..=MAX_TILE).contains(&tile) || tile % 16 != 0 {
+        if !(MIN_TILE..=MAX_TILE).contains(&tile) || !tile.is_multiple_of(16) {
             return invalid(format!(
                 "a tile of {tile} pixels: tiles are {MIN_TILE} to {MAX_TILE}, a multiple of 16"
             ));
         }
-        if overlap * 2 >= tile {
+        if overlap.saturating_mul(2) >= tile {
             return invalid(format!(
                 "an overlap of {overlap} pixels must be less than half the {tile}-pixel tile"
             ));
@@ -178,18 +180,53 @@ impl Pack {
     /// must have the size and SHA-256 the manifest pins. A missing pack names what
     /// is missing; nothing here asks for Python or installs anything.
     pub fn open(dir: &Path) -> Result<Self, Error> {
+        use std::io::Read;
         let manifest = dir.join(MANIFEST);
-        let bytes = std::fs::read(&manifest).map_err(|e| {
+        let manifest_file = std::fs::File::open(&manifest).map_err(|e| {
             Error::ModelInvalid(format!(
                 "no dust model pack in {}: cannot read {MANIFEST}: {e}",
                 dir.display()
             ))
         })?;
+        let mut bytes = Vec::new();
+        manifest_file
+            .take(MAX_MANIFEST_BYTES.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| {
+                Error::ModelInvalid(format!(
+                    "no dust model pack in {}: cannot read {MANIFEST}: {e}",
+                    dir.display()
+                ))
+            })?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(Error::ModelInvalid(format!(
+                "{} is larger than the {MAX_MANIFEST_BYTES}-byte manifest limit",
+                manifest.display()
+            )));
+        }
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| Error::ModelInvalid(format!("{} is not UTF-8", manifest.display())))?;
         let contract = Contract::parse(text)?;
         let model = dir.join(&contract.model.file);
-        let data = std::fs::read(&model)
+        let model_file = std::fs::File::open(&model)
+            .map_err(|e| Error::ModelInvalid(format!("cannot read {}: {e}", model.display())))?;
+        let meta_len = model_file
+            .metadata()
+            .map_err(|e| Error::ModelInvalid(format!("cannot read {}: {e}", model.display())))?
+            .len();
+        if meta_len != contract.model.size_bytes {
+            return Err(Error::ModelInvalid(format!(
+                "{} is {meta_len} bytes, not the {} its manifest pins",
+                model.display(),
+                contract.model.size_bytes
+            )));
+        }
+        // Stream at most one byte more than pinned so a file that grows after the
+        // metadata check is refused without unbounded allocation.
+        let mut data = Vec::new();
+        model_file
+            .take(contract.model.size_bytes.saturating_add(1))
+            .read_to_end(&mut data)
             .map_err(|e| Error::ModelInvalid(format!("cannot read {}: {e}", model.display())))?;
         if data.len() as u64 != contract.model.size_bytes {
             return Err(Error::ModelInvalid(format!(
@@ -320,7 +357,7 @@ mod tests {
         let mut other = manifest(b"weights");
         other.preprocessing.version = 2;
         assert!(other.check().is_err());
-        for (tile, overlap) in [(500, 64), (512, 256), (16, 0)] {
+        for (tile, overlap) in [(500, 64), (512, 256), (16, 0), (512, usize::MAX)] {
             let mut bad = manifest(b"weights");
             bad.tiling = Tiling { tile, overlap };
             assert!(bad.check().is_err(), "{tile} {overlap}");

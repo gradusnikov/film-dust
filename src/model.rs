@@ -7,8 +7,9 @@ use ort::session::Session;
 use ort::value::TensorRef;
 use std::path::PathBuf;
 
-/// What answers one square tile: a confidence in 0 to 1 per pixel for a tile of
-/// scanner intensity, both `side` × `side` row by row. The tiler runs any of them;
+/// What answers one square tile: a confidence in 0 to 1 per pixel (`side` × `side`
+/// row by row) for a planar tile of `channels` × `side` × `side` inputs (1-channel
+/// scanner intensity or 3-channel linear RGB). The tiler runs any of them;
 /// [`DustModel`] is the network.
 pub trait TileModel {
     fn run(&mut self, input: &[f32], side: usize, cancel: Cancel<'_>) -> Result<Vec<f32>, Error>;

@@ -1,4 +1,4 @@
-//! `film-dust`: dust and hair detection for scanned monochrome film negatives.
+//! `film-dust`: dust and hair detection for scanned monochrome and colour film negatives.
 //! Inference only: it reads a scan, runs a pinned model pack over it and writes a
 //! confidence map, a detection mask, an overlay and provenance. It heals nothing.
 use anyhow::{Context, Result, bail};
@@ -17,7 +17,7 @@ const OVERLAY_EDGE: usize = 2048;
 #[command(
     name = "film-dust",
     version,
-    about = "Dust and hair detection for scanned monochrome film negatives (inference only)"
+    about = "Dust and hair detection for scanned monochrome and colour film negatives (inference only)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -53,14 +53,14 @@ enum Command {
         /// Also write the confidence as float32 confidence.npy.
         #[arg(long)]
         float: bool,
-        /// Read a 16-bit TIFF that doesn't declare itself a linear SilverFast negative
+        /// Read a 16-bit TIFF or DNG that doesn't declare itself a linear SilverFast negative
         /// scan, on your word that its samples are linear negative transmission. The
         /// result is recorded as outside the contract.
         #[arg(long)]
         assume_linear_negative: bool,
     },
-    /// Runs a pack's network on one float32 H×W tensor of scanner intensity, whole or
-    /// tiled as `predict` tiles a frame: for parity checks.
+    /// Runs a pack's network on one float32 H×W (1-channel) or H×W×3 (3-channel RGB)
+    /// tensor, whole or tiled as `predict` tiles a frame: for parity checks.
     RunTensor {
         #[arg(long)]
         model: PathBuf,

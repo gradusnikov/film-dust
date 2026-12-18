@@ -15,10 +15,13 @@ from.
   or `onnxruntime.dll` beside `film-dust` must include ONNX Runtime's `LICENSE` and
   its `ThirdPartyNotices.txt`, both found in the official release archives.
 
-## FILM-AA and FilmDamageSimulator (training data behind the `r4-mixed` weights)
+## FILM-AA and FilmDamageSimulator (training data behind `r14-gated`, `r8-rgb-syn` and `r4-mixed`)
 
-The `r4-mixed` weights, the v1 model, were trained on synthetic pairs in which 70% of
-defect shapes are cut from the FILM-AA dataset's annotated dust, dirt and hair.
+The `r14-gated` (v3), `r8-rgb-syn` (v2) and `r4-mixed` (v1) weights all derive from
+synthetic training pairs in which 70% of defect shapes are cut from the FILM-AA
+dataset's annotated dust, dirt and hair (`r8-rgb-syn` was warm-started from `r4-mixed`,
+and `r14-gated` freezes `r8-rgb-syn` as its base and composites training-partition
+FILM-AA shapes onto real clean film crops for its colour refiner).
 
 - D. Ivanova, J. Williamson, P. Henderson, *Simulating analogue film damage to analyse
   and improve artefact restoration on high-resolution scans*, Computer Graphics Forum
@@ -28,8 +31,8 @@ defect shapes are cut from the FILM-AA dataset's annotated dust, dirt and hair.
   The Figshare record has **no separate licence field**. The authors' repository is
   MIT-licensed. The dataset's own terms for training and for distributing weights
   derived from it are therefore not stated separately. Anyone redistributing the
-  `r4-mixed` weights should cite the paper above, and should decide for themselves
-  whether that is enough for their use.
+  `r14-gated`, `r8-rgb-syn` or `r4-mixed` weights should cite the paper above, and
+  should decide for themselves whether that is enough for their use.
 - No FILM-AA images, masks or derived shapes are in this repository; the weights
   are not in it either.
 - **Alternative:** the `r4-procedural` pack was trained on procedural shapes only:
@@ -47,9 +50,9 @@ defect shapes are cut from the FILM-AA dataset's annotated dust, dirt and hair.
 
 - Project: RAWmakase (`pch/rawmakase`), MIT licence.
 - `film-dust` shares RAWmakase's model pack contract (`rawmakase-film-dust-pack`
-  version 1), its scanner-intensity preprocessing and its tiling rules. Its contract,
-  intensity, tiler, ONNX Runtime loader, SilverFast TIFF/DNG reader and `.npy` code
-  were ported from RAWmakase's sources. The SciPy-exact contrast filter, the TIFF
+  version 1), its scanner RGB and intensity preprocessing, and its tiling rules. Its
+  contract, intensity, tiler, ONNX Runtime loader, SilverFast TIFF/DNG reader and `.npy`
+  code were ported from RAWmakase's sources. The SciPy-exact contrast filter, the TIFF
   directory reader and the CLI are new here.
 
 ## Rust crates
@@ -72,7 +75,8 @@ dependencies:
 Transitive dependencies of a normal build are permissively licensed. Most are
 `MIT OR Apache-2.0`. The rest:
 
-- MIT: `tiff`, `fax`, `simd-adler32`, `strsim`, `crunchy`, `zmij`
+- MIT: `tiff`, `fax`, `simd-adler32`, `strsim`, `zmij`
+- `0BSD OR MIT OR Apache-2.0`: `adler2`
 - ISC: `libloading`
 - `BSD-3-Clause OR Apache-2.0`: `moxcms`, `pxfm`
 - `BSD-2-Clause OR Apache-2.0 OR MIT`: `zerocopy`

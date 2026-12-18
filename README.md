@@ -1,10 +1,11 @@
 # film-dust
 
-Dust and hair detection for scanned **monochrome film negatives**, in Rust. It finds
-defects from the visible samples alone, with no infrared plane, which traditional
-silver black-and-white film can't give. A small U-Net runs tile by tile through ONNX
-Runtime over a scan's own linear samples. A contrast filter then keeps the detections
-that stand out from the film's grain.
+Dust and hair detection for scanned **monochrome and colour film negatives**, in Rust.
+It finds defects from the visible samples alone, with no infrared plane, which
+traditional silver black-and-white film can't give and which colour scans without ICE
+lack. A small U-Net runs tile by tile through ONNX Runtime over a scan's own linear
+samples. A contrast filter then keeps the detections that stand out from the film's
+grain.
 
 - **Inference only.** It writes a confidence map, a detection mask, an overlay and
   provenance. It repairs nothing.
@@ -13,9 +14,9 @@ that stand out from the film's grain.
   manifest before it is loaded. The pack contract is shared with
   RAWmakase (`pch/rawmakase`).
 
-The v1 model, its evaluation and its limits are in [MODEL_CARD.md](MODEL_CARD.md).
-In short, treat its output as suggestions to preview and confirm, not automatic
-repairs.
+The v3 (`r14-gated`, recommended), v2 (`r8-rgb-syn`) and v1 (`r4-mixed`) models, their
+evaluation and their limits are in [MODEL_CARD.md](MODEL_CARD.md). In short, treat
+their output as suggestions to preview and confirm, not automatic repairs.
 
 ## Setup
 
@@ -38,15 +39,25 @@ repairs.
    Nothing is linked at build time, and system library paths are not searched. If you
    redistribute the library, include its `LICENSE` and `ThirdPartyNotices.txt`.
 
-3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`, as
-   published with a release (with `SHA256SUMS`). Weights are never committed to this
-   repository.
+3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`
+   (with `SHA256SUMS`). Weights are never committed to this repository. Download the
+   recommended v3 (`r14-gated`, RGB + monochrome) pack from Hugging Face or from
+   GitHub Releases:
+
+   ```sh
+   # Hugging Face (https://huggingface.co/wgradkowski/film-dust)
+   hf download wgradkowski/film-dust --local-dir packs/r14-gated
+   (cd packs/r14-gated && sha256sum -c SHA256SUMS)
+   ```
+
+   Or download `film-dust-r14-gated-v3.tar.gz` (or earlier `v0.2.0` / `v0.1.0` packs)
+   from <https://github.com/gradusnikov/film-dust/releases>.
 
 ## Usage
 
 ```sh
 film-dust inspect scan.tif
-film-dust predict scan.tif --model packs/r4-mixed --out out/scan
+film-dust predict scan.tif --model packs/r14-gated --out out/scan
 ```
 
 `predict` writes into `--out`:
@@ -55,7 +66,7 @@ film-dust predict scan.tif --model packs/r4-mixed --out out/scan
 |---|---|
 | `confidence.tif` | full resolution, uint16, confidence × 65535 |
 | `mask.tif` | full resolution, uint8, 255 for a kept detection |
-| `overlay.png` | a positive preview, long edge at most 2048 px, kept detections in red |
+| `overlay.png` | a greyscale positive preview, long edge at most 2048 px, kept detections in red |
 | `confidence.npy` | float32 confidence, with `--float` |
 | `provenance.json` | input file and SHA-256; scan facts; whether the input is within the contract; model id, version, manifest and model SHA-256; tiling; operating point; components found, kept and dropped; runtime library; output SHA-256s; timings |
 
@@ -78,8 +89,9 @@ film-dust filter-tensor --confidence <C.npy> --intensity <I.npy> --out <MASK.npy
 - `inspect` prints one JSON line per file: its size, channels, bits and orientation;
   the facts its file declares; and whether it is within the contract, with the
   reasons when it is not.
-- `run-tensor` runs the network on a float32 H×W `.npy` of scanner intensity. By
-  default that is one pass; `--tiled` tiles it as `predict` does.
+- `run-tensor` runs the network on a float32 `H×W` (1-channel intensity) or `H×W×3`
+  (3-channel linear RGB) `.npy`. By default that is one pass; `--tiled` tiles it as
+  `predict` does.
 - `filter-tensor` applies an operating point to a confidence map over the intensity
   it was made from. It writes a uint8 0/1 mask and prints the component counts.
   `--contrast` also writes every pixel's contrast as float64.
@@ -103,9 +115,18 @@ These two exist for parity checks and integration tests.
 - **The samples** are the scanner's linear code values: turned upright by the file's
   orientation, at full resolution, with no crop, inversion or edit. Polarity is the
   negative's transmission, so dust is darker.
-- **Model input** is scanner intensity, `(r + g + b) / (3 × 65535)` for RGB and
-  `v / 65535` for grayscale, in `f32`. There are no auto-levels and no per-tile
-  normalisation.
+- **Model input** depends on the pack's preprocessing contract:
+  - **v3 / v2 (`scanner-rgb-transmission` v1, recommended):** three planar linear RGB
+    channels `[R, G, B]`, each sample divided by `65535` in `f32`; grayscale scans are
+    replicated to `[I, I, I]`. An in-graph log-opponent layer converts RGB to
+    `[L, log R − log G, log B − log G]`. In v3 (`r14-gated`), an in-graph chroma gate
+    routes monochrome scans bit-identically through the v2 base while activating a
+    multi-scale dilated context refiner on colour negatives.
+  - **v1 (`scanner-intensity-transmission` v1):** one-channel scanner intensity,
+    `(r + g + b) / (3 × 65535)` for RGB and `v / 65535` for grayscale, in `f32`.
+
+  In both contracts there are no auto-levels and no per-tile normalisation. The
+  contrast filter always runs on the 1-channel scanner intensity.
 - **Infrared.** An infrared page, such as SilverFast HDRi's, is ignored.
 
 Anything else is refused, and the error names the reason. If you know a 16-bit file
@@ -121,13 +142,13 @@ format is `rawmakase-film-dust-pack`, version 1. Unknown fields are refused.
 {
   "format": "rawmakase-film-dust-pack",
   "format_version": 1,
-  "id": "film-dust-unet",
-  "version": "0.4.0-mixed",
-  "model": { "file": "model.onnx", "size_bytes": 7859301,
-             "sha256": "ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a" },
-  "input":  { "name": "intensity",  "channels": 1 },
+  "id": "r14-gated",
+  "version": "1",
+  "model": { "file": "model.onnx", "size_bytes": 11823248,
+             "sha256": "259ee697144e0b2aa082945d5f1f476fe3c6283f0b82c799bdd9305dc3ebcd96" },
+  "input":  { "name": "rgb",        "channels": 3 },
   "output": { "name": "confidence", "channels": 1 },
-  "preprocessing": { "name": "scanner-intensity-transmission", "version": 1 },
+  "preprocessing": { "name": "scanner-rgb-transmission", "version": 1 },
   "tiling": { "tile": 512, "overlap": 64 },
   "opset": 17,
   "training": { "...": "free-form record of how the model was made" }
@@ -137,14 +158,15 @@ format is `rawmakase-film-dust-pack`, version 1. Unknown fields are refused.
 A pack is refused unless all of these hold:
 - `model.file` is a bare file name;
 - the file has exactly `size_bytes` bytes and the lowercase hex `sha256`;
-- input and output have one channel each;
-- the preprocessing is `scanner-intensity-transmission` version 1;
+- the preprocessing is `scanner-rgb-transmission` version 1 (with 3 input channels)
+  or `scanner-intensity-transmission` version 1 (with 1 input channel);
+- the output has 1 channel;
 - `tile` is 32–2048 and a multiple of 16;
 - `overlap × 2 < tile`.
 
-The network takes `[N, 1, H, W]` float32 and answers `[N, 1, H, W]` confidence in
-0 to 1. Any value outside that range, or NaN, is an error. The SHA-256 of
-`dust-model.json` identifies the pack in provenance.
+The network takes `[N, C, H, W]` float32 (`C` = 3 for v2 or 1 for v1) and answers
+`[N, 1, H, W]` confidence in 0 to 1. Any value outside that range, or NaN, is an
+error. The SHA-256 of `dust-model.json` identifies the pack in provenance.
 
 **Tiling.** Along each axis:
 - square tiles start every `tile − overlap` pixels, and a last tile ends on the
@@ -163,11 +185,18 @@ use film_dust::{DustModel, Pack, intensity, operating, runtime, scanner, tiler};
 let pack = Pack::open(pack_dir)?;
 let mut model = DustModel::load(pack, &runtime::process_candidates(None), None)?;
 let scan = scanner::read(path, scanner::Policy::Contract)?;
-let values = intensity::from_samples(&scan.samples, scan.channels).unwrap();
+let luma = intensity::from_samples(&scan.samples, scan.channels).unwrap();
 let (w, h) = (scan.width as usize, scan.height as usize);
+let channels = model.pack().contract.input.channels;
 let tiling = model.pack().contract.tiling;
-let confidence = tiler::run_frame(&mut model, &values, w, h, tiling, None, &mut |_, _| {})?;
-let found = operating::detections(&confidence, &values, w, h, operating::OperatingPoint::V1)?;
+let input = match channels {
+    3 => intensity::rgb_from_samples(&scan.samples, scan.channels).unwrap(),
+    _ => luma.clone(),
+};
+let confidence = tiler::run_frame_channels(
+    &mut model, &input, channels, w, h, tiling, None, &mut |_, _| {},
+)?;
+let found = operating::detections(&confidence, &luma, w, h, operating::OperatingPoint::V1)?;
 ```
 
 A cancel flag (`Option<&AtomicBool>`) stops a run between tiles and inside a running
@@ -217,20 +246,27 @@ training tools (`<case>.input.npy` and the reference `<case>.native.npy`):
 
 ```sh
 export FILM_DUST_ORT_LIB=/path/to/libonnxruntime.so.1.23.2
-film-dust run-tensor --model packs/r4-mixed --input packs/r4-mixed/parity/odd_frame.input.npy \
+film-dust run-tensor --model packs/r14-gated --input packs/r14-gated/parity/odd_frame.input.npy \
     --out /tmp/odd_frame.npy --tiled
 # compare /tmp/odd_frame.npy with parity/odd_frame.native.npy
 ```
 
-Measured for v1 (r4-mixed, ONNX Runtime 1.23.2, Linux x86-64):
-- **Tiled inference** on the 512², 533 × 777, 37 × 100 and 901 × 1203 cases is
-  bit-identical to RAWmakase's native output, and within 2.2 × 10⁻⁵ of PyTorch with no
-  threshold flips.
+Measured with ONNX Runtime 1.23.2 on Linux x86-64:
+- **v3 (`r14-gated`, 3-channel) tiled inference** on the `512²`, `533 × 777`,
+  `37 × 100`, `100 × 137` (monochrome) and `901 × 1203` (real Kodak Gold crop) cases
+  matches PyTorch within `2.95 × 10⁻⁵` with 0 threshold flips, and is bit-identical
+  (`0.00e+00`) to v2 on monochrome inputs through ONNX Runtime.
+- **v2 (`r8-rgb-syn`, 3-channel) tiled inference** on the same 5 cases is bit-identical
+  to RAWmakase's native output, and within `2.97 × 10⁻⁵` of PyTorch with 0 threshold
+  flips.
+- **v1 (`r4-mixed`, 1-channel) tiled inference** on the `512²`, `533 × 777`,
+  `37 × 100` and `901 × 1203` cases is bit-identical to RAWmakase's native output,
+  and within `2.2 × 10⁻⁵` of PyTorch with 0 threshold flips.
 - **`filter-tensor`** against the SciPy reference: bit-identical contrast over every
   pixel and 0 mask differences, on the real crop and on two full validation frames
   (16.6 MP HP5, 24.2 MP camera).
-- **`predict`** on a 4968 × 3336 HP5 DNG, run with nothing but `film-dust` on `PATH`:
-  9.7 s in all (6.7 s inference, 0.3 s filter, 8 threads), 389 MB peak memory.
+- **`predict`** (v1) on a 4968 × 3336 HP5 DNG, run with nothing but `film-dust` on
+  `PATH`: 9.7 s in all (6.7 s inference, 0.3 s filter, 8 threads), 389 MB peak memory.
   Its `confidence.tif` is pixel-identical to RAWmakase's.
 
 ## Release packs (maintainers only)
@@ -245,7 +281,7 @@ It is an optional maintainer helper, run with Python 3 and nothing else. It is *
 needed to build or run `film-dust`.
 
 ```sh
-python3 scripts/prepare-release-pack.py ~/work/packs/r4-mixed release/r4-mixed
+python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r14-gated release/r14-gated
 ```
 
 ## Licence
