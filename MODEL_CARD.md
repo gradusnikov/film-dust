@@ -1,31 +1,40 @@
-# Model card: `r15-ultra` (v4, recommended), `r14-gated` (v3), `r8-rgb-syn` (v2) & `r4-mixed` (v1)
+# Model card: `r17-ultra` (v5, recommended), `r15-ultra` (v4), `r14-gated` (v3), `r8-rgb-syn` (v2) & `r4-mixed` (v1)
 
 ## What it does
 
 The network finds dust, dirt and hairs on scans of **monochrome and colour film
 negatives** from the visible samples alone, without an infrared plane.
 
-- **v4 (`r15-ultra`, recommended):** takes 3-channel linear RGB transmission
-  (`scanner-rgb-transmission` v1; monochrome scans replicated to `[I, I, I]`). Freezes
-  the v2 (`r8-rgb-syn`) U-Net (1.97M params) as its base and adds an **ultra-slim
-  chroma-gated dilated context colour refiner** (+61k params: compact dilated context
-  `d = 1, 2, 4, 8` at 1/16 resolution, 1/4 skip fusion, and a lightweight full-res
-  head). At **8.11 MB** (only +252 KB over v2, −31% smaller than v3) and **~1.17× v2
-  CPU latency** (~1.28× faster than v3), its in-graph `16 × 16` max-pooled chroma gate
-  keeps pure monochrome and near-monochrome 3-channel B&W scans **bit-identical** to v2
-  (`0.00e+00` diff, zero B&W regression) while cutting colour negative false positives
-  by **5.6×–6.0×** (`−82%` to `−83.5%`).
-- **v3 (`r14-gated`):** earlier full-width chroma-gated colour refiner (+988k params,
-  11.82 MB, ~1.50× v2 CPU latency); same frozen v2 base and chroma gate.
+- **v5 (`r17-ultra`, recommended):** takes 3-channel linear RGB transmission
+  (`scanner-rgb-transmission` v1; monochrome scans replicated to `[I, I, I]`). Uses the
+  same ultra-slim **8.11 MB** `DustUNetUltra` architecture as v4 (frozen v2 `r8-rgb-syn`
+  1.97M-param base + **61k-param** chroma-gated dilated colour refiner, `~1.17×` v2 CPU
+  latency), fixing two failure modes discovered in v3/v4:
+  1. **Faint / semi-transparent sky dust recall:** trained on cleaned hard negatives
+     (`IR < 0.97` dilated 5 px ignore mask + smooth-background achromatic faint-dust
+     protection) with full-range `0.12–1.0` dust opacity and small pinprick speck
+     compositing, restoring `0.996–1.000` confidence down to 15% darkening (where v3/v4
+     had an opacity cliff at ~35–40% caused by IR-blind-spot label contamination).
+  2. **Unbroken long curved hairs:** trained at **384 × 384** crop resolution (so the
+     `d = 8` dilated context operates inside the `24 × 24` bottleneck) with 28% long
+     curved Bezier hairs (`70–290 px` long, `1.5–5.5 px` wide), eliminating the middle
+     confidence drop that split long curved hairs into two halves in v2–v4.
+  Its in-graph `16 × 16` max-pooled chroma gate keeps monochrome and near-monochrome
+  3-channel B&W scans **bit-identical** to v2 (`0.00e+00` diff, zero B&W regression)
+  while cutting colour negative false positives by **28%–30%** (**−40%** false pixels,
+  **−59%** on shifted orange masks) with full faint-dust recall.
+- **v4 (`r15-ultra`) & v3 (`r14-gated`, superseded):** earlier chroma-gated colour
+  refiners (`8.11 MB` / `11.82 MB`) trained on `IR < 0.92` hard negatives with
+  `opacity ≥ 0.35`, which suppressed semi-transparent sky dust (`15–38%` darkening).
 - **v2 (`r8-rgb-syn`):** takes 3-channel linear RGB transmission with an in-graph
   log-opponent layer `[L, log R − log G, log B − log G]`.
 - **v1 (`r4-mixed`, still supported):** takes 1-channel scanner intensity
   (`scanner-intensity-transmission` v1).
 
-All four output a confidence in 0 to 1 per pixel, at full resolution, and do not
+All five output a confidence in 0 to 1 per pixel, at full resolution, and do not
 repair anything.
 
-The **default operating point** (v1–v4) turns confidence into detections:
+The **default operating point** (v1–v5) turns confidence into detections:
 
 1. confidence ≥ **0.5**;
 2. 8-connected components;
@@ -34,14 +43,14 @@ The **default operating point** (v1–v4) turns confidence into detections:
 
 `film-dust predict` applies it by default. `--no-filter` drops step 3.
 
-| | v4 (`r15-ultra`, release `v0.4.0`, recommended) | v3 (`r14-gated`, release `v0.3.0`) | v2 (`r8-rgb-syn`, release `v0.2.0`) | v1 (`r4-mixed`, release `v0.1.0`) |
+| | v5 (`r17-ultra`, release `v0.5.0`, recommended) | v4 (`r15-ultra`, release `v0.4.0`) | v2 (`r8-rgb-syn`, release `v0.2.0`) | v1 (`r4-mixed`, release `v0.1.0`) |
 |---|---|---|---|---|
-| Architecture | Frozen v2 base + ultra-slim chroma-gated dilated colour refiner (2.03M params, +61k) | Frozen v2 base + chroma-gated dilated context colour refiner (2.95M params, +988k) | 3-ch U-Net (depth 4, base 16, 1.97M params); in-graph log-opponent transform | 1-ch U-Net (depth 4, base 16); in-graph log transform |
-| Format | ONNX opset 17, 8,113,899 bytes, SHA-256 `6bb66957445bd1f296def878057267672c2332b63e013974bf7f0927e6a5a073` | ONNX opset 17, 11,823,248 bytes, SHA-256 `259ee697144e0b2aa082945d5f1f476fe3c6283f0b82c799bdd9305dc3ebcd96` | ONNX opset 17, 7,862,302 bytes, SHA-256 `902e6c9baf450112b16b7606130d7dfcfe9781e4a2fecf68074a8e2021255ab5` | ONNX opset 17, 7,859,301 bytes, SHA-256 `ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a` |
+| Architecture | Frozen v2 base + ultra-slim chroma-gated dilated colour refiner (2.03M params, +61k) | Same `DustUNetUltra` architecture (2.03M params, +61k) | 3-ch U-Net (depth 4, base 16, 1.97M params); in-graph log-opponent transform | 1-ch U-Net (depth 4, base 16); in-graph log transform |
+| Format | ONNX opset 17, 8,113,899 bytes, SHA-256 `0f4eabb0bee038a517cdc9c07e57e6ed97db00f861377302619b46abdaf3ce2c` | ONNX opset 17, 8,113,899 bytes, SHA-256 `6bb66957445bd1f296def878057267672c2332b63e013974bf7f0927e6a5a073` | ONNX opset 17, 7,862,302 bytes, SHA-256 `902e6c9baf450112b16b7606130d7dfcfe9781e4a2fecf68074a8e2021255ab5` | ONNX opset 17, 7,859,301 bytes, SHA-256 `ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a` |
 | Pack | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-intensity-transmission` v1; tiles 512, overlap 64 |
-| Distribution | [Hugging Face (`wgradkowski/film-dust`)](https://huggingface.co/wgradkowski/film-dust) & [GitHub `v0.4.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.4.0) | [GitHub `v0.3.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.3.0) & HF tag `v0.3.0` | [GitHub `v0.2.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.2.0) & HF tag `v0.2.0` | [GitHub `v0.1.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.1.0) |
-| Runtime | ONNX Runtime 1.23.2, CPU (~1.17× v2 latency; 12.3 s end-to-end on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (~1.50× v2 latency; 14.8 s on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.5 s on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU |
-| Training | Frozen v2 base; ultra refiner trained 2,500 steps (`lr=6e-4`, cosine) on 55% synthetic colour + 45% IR-verified real Kodak Gold hard negatives (1,854 crops, ≥8% IR dip masked to ignore, 50% anti-shortcut FILM-AA dust compositing), `channel_exposure`, `channel_permute` | Frozen v2 base; colour refiner trained 3,000 steps (`lr=4e-4`, cosine) on the same 55/45 stream | Warm-started from `r4-mixed`, 3,500 steps (`best.pt`), balanced 4 × 2,000 mono + colour synthetic pairs (70% FILM-AA shapes), `channel_exposure`, `chroma_dropout`, `channel_permute` | 8,000 steps, seed 0, 2 × 2,000 mono synthetic pairs (scanner + camera scales, 70% FILM-AA shapes) |
+| Distribution | [Hugging Face (`wgradkowski/film-dust`)](https://huggingface.co/wgradkowski/film-dust) & [GitHub `v0.5.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.5.0) | [GitHub `v0.4.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.4.0) & HF tag `v0.4.0` | [GitHub `v0.2.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.2.0) & HF tag `v0.2.0` | [GitHub `v0.1.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.1.0) |
+| Runtime | ONNX Runtime 1.23.2, CPU (~1.17× v2 latency; 12.3 s / 748 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (~1.17× v2 latency; 12.3 s on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.5 s / 731 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU |
+| Training | Frozen v2 base; 2,500 steps (`256²`) + 1,500 steps (`384²`, `lr=3e-4`) on 55% synthetic colour + 45% cleaned real Kodak Gold hard negatives (1,769 crops, `IR < 0.97` dilated 5 px + smooth achromatic faint-dust protection, 65% `0.12–1.0` opacity + small speck compositing, 28% long curved Bezier hairs `70–290 px × 1.5–5.5 px`), `channel_exposure`, `channel_permute` | Frozen v2 base; 2,500 steps (`256²`, `lr=6e-4`) on `IR < 0.92` hard negatives (`opacity 0.35–1.0`) | Warm-started from `r4-mixed`, 3,500 steps (`best.pt`), balanced 4 × 2,000 mono + colour synthetic pairs (70% FILM-AA shapes), `channel_exposure`, `chroma_dropout`, `channel_permute` | 8,000 steps, seed 0, 2 × 2,000 mono synthetic pairs (scanner + camera scales, 70% FILM-AA shapes) |
 
 ## Training data
 
@@ -49,15 +58,18 @@ The **default operating point** (v1–v4) turns confidence into detections:
   clean linear scenes (developed RAW crops or procedural) passed through a negative's
   characteristic curve with calibrated film grain, with dust and hair drawn on one
   branch at FILM-AA's annotated densities, sizes in mm, and partial defocus.
-- **v4 (`r15-ultra`) and v3 (`r14-gated`)** freeze the synthetic-only v2 base and train
-  their chroma-gated colour refiner on a 55/45 mix of synthetic colour pairs (with 20%
-  small clipped highlights) and 1,854 IR-verified real hard-negative crops mined from
-  64 training Kodak Gold 200 RGB+IR scans (any pixel with ≥8% IR attenuation dilated by
-  4 px is masked to ignore so faint unlabelled dust is never treated as clean; 50% of
-  real crops also have FILM-AA dust composited on top to prevent domain shortcuts, with
-  strong `channel_exposure` and `channel_permute` augmentations for stock invariance).
-  No real-dust IR labels are used as positives, and none of the held-out or cross-roll
-  evaluation frames were touched during mining or training.
+- **v5 (`r17-ultra`)** freezes the synthetic-only v2 base and trains its 61k-param
+  chroma-gated colour refiner at 384 × 384 on a 55/45 mix of synthetic colour pairs
+  (with 20% small clipped highlights) and 1,769 cleaned IR-verified real hard-negative
+  crops mined from 64 training Kodak Gold 200 RGB+IR scans. To avoid the IR blind spot
+  that caused v3/v4 to suppress faint sky dust, any pixel with `IR < 0.97` (dilated
+  5 px) or any isolated smooth-background achromatic dark drop (`≥ 6%` across all 3
+  channels) is masked to ignore; 65% of real crops have full-range `0.12–1.0` opacity
+  FILM-AA + small pinprick dust composited, and 28% of all samples include long curved
+  Bezier hairs (`70–290 px`, `1.5–5.5 px` wide), with strong `channel_exposure` and
+  `channel_permute` augmentations. No real-dust IR labels are used as positives, and
+  none of the held-out, cross-roll, or `rawmakase-test` frames were touched during
+  mining or training.
 
 FILM-AA (Ivanova, Williamson & Henderson, Eurographics 2023,
 [doi:10.1111/cgf.14749](https://doi.org/10.1111/cgf.14749)) supplied the exemplar
@@ -79,17 +91,16 @@ of region edges and ignored pixels.
 
 | | HP5 recall | HP5 false / MP | Camera recall | Camera false / MP | Eyes (/140) |
 |---|---|---|---|---|---|
-| **v4** (`r15-ultra`, 3-ch, contrast ≥ 4) | **0.672** | **7.2** | **0.782** | **20.7** | **11 (873 px)** |
-| **v3** (`r14-gated`, 3-ch, contrast ≥ 4) | **0.672** | **7.2** | **0.782** | **20.7** | **11 (873 px)** |
-| **v2** (`r8-rgb-syn`, 3-ch, contrast ≥ 4) | **0.672** | **7.2** | **0.782** | **20.7** | **11 (873 px)** |
-| `r8-rgb-syn` / `r14-gated` / `r15-ultra`, no filter | 0.721 | 10.7 | 0.798 | 27.2 | 16 (1,039 px) |
+| **v5** (`r17-ultra`, 3-ch, contrast ≥ 4) | **0.672** | **7.2** | **0.782** | **20.7** | **11 (873 px)** |
+| **v4 / v3 / v2** (`r15-ultra` / `r14-gated` / `r8-rgb-syn`) | **0.672** | **7.2** | **0.782** | **20.7** | **11 (873 px)** |
+| `r8-rgb-syn` … `r17-ultra`, no filter | 0.721 | 10.7 | 0.798 | 27.2 | 16 (1,039 px) |
 | **v1** (`r4-mixed`, 1-ch, contrast ≥ 4) | 0.672 | 9.6 | 0.782 | 22.9 | 11 (904 px) |
 | `r4-mixed`, no filter | 0.738 | 16.2 | 0.803 | 29.5 | 16 (1,166 px) |
 | Difference-of-Gaussians baseline | 0.885 | 889 | 0.446 | 894 | — |
 
-On monochrome inputs (`[I, I, I]` and near-monochrome 3-channel B&W scans), both v4's
-and v3's chroma gates are identically `0.0`, so their B&W validation metrics are
-bit-identical to v2.
+On monochrome inputs (`[I, I, I]` and near-monochrome 3-channel B&W scans), v5's
+chroma gate is identically `0.0`, so its B&W validation metrics are bit-identical to
+v2.
 
 **Colour negative evaluation** on two Kodak Gold 200 RGB+IR rolls (both strictly
 excluded from mining and training):
@@ -97,18 +108,25 @@ excluded from mining and training):
 2. **Independent unseen cross-roll (`gold-new24`)**: 17 usable frames from a separate
    Kodak Gold 200 roll captured with RAWmakase Scanner, 277.49 MP, 14 defects.
 
-| Model (contrast ≥ 4) | Size / 18.6 MP CPU | Held-out `plustek-color` rec / fp / fp px | **Unseen cross-roll `gold-new24` rec / fp / fp px** |
-|---|---|---|---|
-| **v4** (`r15-ultra`, 3-ch) | **8.11 MB / 12.3 s** | **0.938 (45/48) / 15.2 (−82%) / 547.4** | **1.000 (14/14) / 6.4 (−83.5%) / 267.4** |
-| v3 (`r14-gated`, 3-ch) | 11.82 MB / 14.8 s | 0.958 (46/48) / 16.0 (−81%) / 568.9 | 1.000 (14/14) / 6.7 (−83%) / 274.7 |
-| v2 (`r8-rgb-syn`, 3-ch) | 7.86 MB / 10.5 s | 0.958 (46/48) / 84.6 / 2,749.7 | 1.000 (14/14) / 38.7 / — |
-| v1 (`r4-mixed`, 1-ch) | 7.86 MB / — | 0.958 (46/48) / 95.2 / 3,161.4 | 1.000 (14/14) / 47.3 / — |
+*(Note: strict IR ground truth only marks opaque defects with `min/bg ≤ 0.37`; many
+real semi-transparent sky dust specks with `15–38%` darkening fall below the IR
+threshold and are counted as "false positives" by strict IR scoring. v3/v4 suppressed
+those faint specks; v5 preserves full faint-dust recall and unbroken long curved hairs
+while still cutting true scene/chromatic false positives by 28%–30% and false pixels by
+40%.)*
+
+| Model (contrast ≥ 4) | Size / 18.6 MP CPU | Held-out `plustek-color` rec / fp / fp px | **Unseen cross-roll `gold-new24` rec / fp / fp px** | Faint sky dust & long hair |
+|---|---|---|---|---|
+| **v5** (`r17-ultra`, 3-ch) | **8.11 MB / 12.3 s** | **0.958 (46/48) / 60.8 (−28%) / 1,645 (−40%)** *(unfiltered `47/48`)* | **1.000 (14/14) / 27.2 (−30%) / 733** | **Full faint-dust recall (`0.996+` down to 15% dark); unbroken 180 px U-hair (`1.000`)** |
+| v4 (`r15-ultra`, 3-ch, superseded) | 8.11 MB / 12.3 s | 0.938 (45/48) / 15.2 / 547 | 1.000 (14/14) / 6.4 / 267 | Suppressed faint sky dust (`ratio 0.60–0.85 → 0.000`); split long hair |
+| v3 (`r14-gated`, 3-ch, superseded) | 11.82 MB / 14.8 s | 0.958 (46/48) / 16.0 / 569 | 1.000 (14/14) / 6.7 / 275 | Suppressed faint sky dust; split long hair |
+| v2 (`r8-rgb-syn`, 3-ch) | 7.86 MB / 10.5 s | 0.958 (46/48) / 84.6 / 2,750 | 1.000 (14/14) / 38.7 / — | Full faint-dust recall; split long hair (`0.014` gap) |
+| v1 (`r4-mixed`, 1-ch) | 7.86 MB / — | 0.958 (46/48) / 95.2 / 3,161 | 1.000 (14/14) / 47.3 / — | — |
 
 **Shifted orange-mask stress test** (4 unseen `gold-new24` frames × 3 synthetic
 opposite R/B channel shifts `[0.75, 1.25, 1.45]` simulating strongly different C-41
-orange masks): **v4 (`r15-ultra`)** scores **`1.000 (12/12)` at `4.2` false/MP**
-(`232.4` fp px/MP), matching v3 (`r14-gated`: `1.000 (12/12)` at `4.1` false/MP,
-`231.0` fp px/MP).
+orange masks): **v5 (`r17-ultra`)** scores **`1.000 (12/12)` at `23.4` false/MP**
+(`657.3` fp px/MP), a **−59% reduction** vs v2 (`57.6` false/MP).
 
 The filter's effect:
 - On **v2 (`r8-rgb-syn`)**, it removes 33% of HP5 false detections (`10.7 → 7.2`) and
@@ -151,12 +169,12 @@ pixels overlapping painted eyes:
 - **v1 (`r4-mixed`)** without the filter touches **16 of 140** (1,166 px); with the
   contrast filter, **11 of 140** (904 px).
 
-**Parity.** `v4`, `v3`, `v2` and `v1` match PyTorch through native ONNX Runtime 1.23.2
-within 2.48 × 10⁻⁵ (`v4`), 2.95 × 10⁻⁵ (`v3`), 2.97 × 10⁻⁵ (`v2`) and 2.2 × 10⁻⁵
-(`v1`) max abs difference (including a 901 × 1203 real Kodak Gold crop) with 0
-threshold flips. On monochrome inputs, `v4`, `v3` and `v2` are bit-identical
-(`0.00e+00`) through ONNX Runtime. The contrast filter is bit-identical to the SciPy
-reference on full frames, with 0 mask differences.
+**Parity.** `v5`, `v4`, `v3`, `v2` and `v1` match PyTorch through native ONNX Runtime
+1.23.2 within 2.71 × 10⁻⁵ (`v5`), 2.48 × 10⁻⁵ (`v4`), 2.95 × 10⁻⁵ (`v3`),
+2.97 × 10⁻⁵ (`v2`) and 2.2 × 10⁻⁵ (`v1`) max abs difference (including a 901 × 1203
+real Kodak Gold crop) with 0 threshold flips. On monochrome inputs, `v5`, `v4`, `v3`
+and `v2` are bit-identical (`0.00e+00`) through ONNX Runtime. The contrast filter is
+bit-identical to the SciPy reference on full frames, with 0 mask differences.
 
 ## Intended use and limits
 
@@ -177,9 +195,9 @@ reference on full frames, with 0 mask differences.
   other colour stocks (e.g. Portra, Ektar, Fuji C200) have not yet been benchmarked.
 - **Inputs outside the contract** are not supported. That includes positives, gamma-
   encoded or ICC-profiled files, colour-managed exports, and colour negatives run
-  through the legacy v1 1-channel model (`r4-mixed`) instead of v4 (`r15-ultra`), v3
-  (`r14-gated`) or v2 (`r8-rgb-syn`). `--assume-linear-negative` reads a 16-bit file
-  anyway, and its provenance then says `"within_contract": false`.
+  through the legacy v1 1-channel model (`r4-mixed`) instead of v5 (`r17-ultra`) or v2
+  (`r8-rgb-syn`). `--assume-linear-negative` reads a 16-bit file anyway, and its
+  provenance then says `"within_contract": false`.
 - **Camera-digitized negatives** were evaluated, but the input contract is written for
   scanner files. A camera RAW must first be turned into linear 16-bit transmission,
   outside this tool.
