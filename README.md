@@ -14,10 +14,19 @@ grain.
   manifest before it is loaded. The pack contract is shared with
   RAWmakase (`pch/rawmakase`).
 
-The v5 (`r17-ultra`, recommended), v4 (`r15-ultra`), v3 (`r14-gated`), v2
+The v6 (`r22-dual`, recommended), v5 (`r17-ultra`), v4 (`r15-ultra`), v3 (`r14-gated`), v2
 (`r8-rgb-syn`) and v1 (`r4-mixed`) models, their evaluation and their limits are in
 [MODEL_CARD.md](MODEL_CARD.md). In short, treat their output as suggestions to preview
 and confirm, not automatic repairs.
+
+## Visual examples (`v6` / `r22-dual`)
+
+Held-out real 35mm scans never seen during training — inverted positive input,
+predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
+
+![Held-out 35mm B&W dust detection showcase (Kodak Tri-X 400, Rollei Retro 400S, Kentmere Pan 200)](docs/images/bw-showcase.jpg)
+
+![Held-out 35mm colour dust detection showcase (Kodak Gold 200)](docs/images/color-showcase.jpg)
 
 ## Setup
 
@@ -42,23 +51,24 @@ and confirm, not automatic repairs.
 
 3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`
    (with `SHA256SUMS`). Weights are never committed to this repository. Download the
-   recommended v5 (`r17-ultra`, RGB + monochrome, 8.11 MB) pack from Hugging Face or
-   from GitHub Releases:
+   recommended v6 (`r22-dual`, RGB + monochrome dual-decoder, 11.75 MB) pack from
+   Hugging Face or from GitHub Releases:
 
    ```sh
    # Hugging Face (https://huggingface.co/wgradkowski/film-dust)
-   hf download wgradkowski/film-dust --local-dir packs/r17-ultra
-   (cd packs/r17-ultra && sha256sum -c SHA256SUMS)
+   hf download wgradkowski/film-dust --local-dir packs/r22-dual
+   (cd packs/r22-dual && sha256sum -c SHA256SUMS)
    ```
 
-   Or download `film-dust-r17-ultra-v5.tar.gz` (or earlier `v0.4.0` / `v0.3.0` /
-   `v0.2.0` / `v0.1.0` packs) from <https://github.com/gradusnikov/film-dust/releases>.
+   Or download `dust-model.json` and `model.onnx` from release `v0.6.0` (or earlier
+   `v0.5.0` / `v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0` packs) at
+   <https://github.com/gradusnikov/film-dust/releases>.
 
 ## Usage
 
 ```sh
 film-dust inspect scan.tif
-film-dust predict scan.tif --model packs/r17-ultra --out out/scan
+film-dust predict scan.tif --model packs/r22-dual --out out/scan
 ```
 
 `predict` writes into `--out`:
@@ -117,13 +127,15 @@ These two exist for parity checks and integration tests.
   orientation, at full resolution, with no crop, inversion or edit. Polarity is the
   negative's transmission, so dust is darker.
 - **Model input** depends on the pack's preprocessing contract:
-  - **v5 / v4 / v3 / v2 (`scanner-rgb-transmission` v1, recommended):** three planar
+  - **v6 / v5 / v4 / v3 / v2 (`scanner-rgb-transmission` v1, recommended):** three planar
     linear RGB channels `[R, G, B]`, each sample divided by `65535` in `f32`; grayscale
     scans are replicated to `[I, I, I]`. An in-graph log-opponent layer converts RGB to
-    `[L, log R − log G, log B − log G]`. In v5 (`r17-ultra`), v4 (`r15-ultra`) and v3
-    (`r14-gated`), an in-graph chroma gate routes monochrome scans bit-identically
-    through the v2 base while activating a dilated context colour refiner on colour
-    negatives.
+    `[L, log R − log G, log B − log G]`. In v6 (`r22-dual`), an in-graph chroma gate
+    routes colour negatives bit-identically (`0.00e+00`) through the v5 (`r17-ultra`)
+    dilated colour refiner while routing monochrome scans through a dedicated,
+    real-B&W-trained decoder + 256-ch dilated bottleneck context. In v5 (`r17-ultra`),
+    v4 (`r15-ultra`) and v3 (`r14-gated`), the chroma gate routes monochrome scans
+    bit-identically through the v2 base.
   - **v1 (`scanner-intensity-transmission` v1):** one-channel scanner intensity,
     `(r + g + b) / (3 × 65535)` for RGB and `v / 65535` for grayscale, in `f32`.
 
@@ -144,10 +156,10 @@ format is `rawmakase-film-dust-pack`, version 1. Unknown fields are refused.
 {
   "format": "rawmakase-film-dust-pack",
   "format_version": 1,
-  "id": "r17-ultra",
+  "id": "r22-dual",
   "version": "1",
-  "model": { "file": "model.onnx", "size_bytes": 8113899,
-             "sha256": "0f4eabb0bee038a517cdc9c07e57e6ed97db00f861377302619b46abdaf3ce2c" },
+  "model": { "file": "model.onnx", "size_bytes": 11751658,
+             "sha256": "081e84ffe63224a50e9b8418e154e9d9c14aad9001b2e23d1b041e0898d0f5d9" },
   "input":  { "name": "rgb",        "channels": 3 },
   "output": { "name": "confidence", "channels": 1 },
   "preprocessing": { "name": "scanner-rgb-transmission", "version": 1 },
@@ -248,12 +260,17 @@ training tools (`<case>.input.npy` and the reference `<case>.native.npy`):
 
 ```sh
 export FILM_DUST_ORT_LIB=/path/to/libonnxruntime.so.1.23.2
-film-dust run-tensor --model packs/r17-ultra --input packs/r17-ultra/parity/odd_frame.input.npy \
+film-dust run-tensor --model packs/r22-dual --input packs/r22-dual/parity/odd_frame.input.npy \
     --out /tmp/odd_frame.npy --tiled
 # compare /tmp/odd_frame.npy with parity/odd_frame.native.npy
 ```
 
 Measured with ONNX Runtime 1.23.2 on Linux x86-64:
+- **v6 (`r22-dual`, 3-channel) tiled inference** on the `512²`, `533 × 777`,
+  `37 × 100`, `100 × 137` (monochrome) and `901 × 1203` (real Kodak Gold crop) cases
+  matches PyTorch within `2.71 × 10⁻⁵` with 0 threshold flips, and is bit-identical
+  (`0.00e+00`) to v5 (`r17-ultra`) on colour negatives through ONNX Runtime (`18.4 s` /
+  `841 MB` peak RSS on a full 18.6 MP 5184 × 3600 B&W TIFF at 8 CPU threads).
 - **v5 (`r17-ultra`, 3-channel) tiled inference** on the `512²`, `533 × 777`,
   `37 × 100`, `100 × 137` (monochrome) and `901 × 1203` (real Kodak Gold crop) cases
   matches PyTorch within `2.71 × 10⁻⁵` with 0 threshold flips, and is bit-identical
@@ -291,7 +308,7 @@ It is an optional maintainer helper, run with Python 3 and nothing else. It is *
 needed to build or run `film-dust`.
 
 ```sh
-python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r17-ultra release/r17-ultra
+python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r22-dual release/r22-dual
 ```
 
 ## Licence
