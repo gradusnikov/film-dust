@@ -1,4 +1,4 @@
-# Model card: `r26-dual-v7` (v7, recommended), `r22-dual` (v6), `r17-ultra` (v5), `r15-ultra` (v4), `r14-gated` (v3), `r8-rgb-syn` (v2) & `r4-mixed` (v1)
+# Film dust detection · r35-balanced-v8
 
 ## What it does
 
@@ -6,7 +6,49 @@ The network finds dust, dirt, hairs, and long film-transport scratches on scans 
 **monochrome and colour film negatives** from the visible samples alone, without an
 infrared plane.
 
-- **v7 (`r26-dual-v7`, recommended):** takes 3-channel linear RGB transmission
+## v8 · r35-balanced-v8
+
+Download the [GitHub release](https://github.com/gradusnikov/film-dust/releases/tag/v0.8.0)
+or the [Hugging Face pack](https://huggingface.co/wgradkowski/film-dust/tree/v0.8.0).
+The release contains one ONNX network (opset 17, 12,251,351 bytes).
+Its SHA-256 is `cc800dc64b43312a8f31e89368c708805136e2b28443da5add10ab5d4a4581d2`.
+
+v8 keeps the v7 encoder, monochrome decoder and input contract. It averages the
+colour decoder weights of two fine-tunes (600 and 800 updates) in equal parts.
+Training used 36 colour negatives and 64 Plustek RGB/IR scans, synthetic defects,
+difficult clean examples, teacher predictions and manual corrections on half a
+frame. The model accepts linear RGB transmission, including monochrome replicated
+across three channels. It uses 512 px tiles with 64 px overlap.
+
+### Results in film-dedust
+
+These comparisons use sensitivity 50, mask-aware contrast filtering and 2 px
+dilation. The standalone `film-dust predict` settings below differ.
+
+| Colour evaluation | v7 matches | v8 matches | v7 regions without IR support | v8 regions without IR support |
+|---|---:|---:|---:|---:|
+| 11 reserved Plustek frames | 47/48 | 47/48 | 10,666 | 8,893 |
+| 17 additional Kodak Gold frames | 14/14 | 14/14 | 7,671 | 5,972 |
+| 132 sampled tiles from 11 other colour negatives | 286/1,230 | 247/1,230 | 33 | 16 |
+
+Both models covered every Plustek reference pixel. A merged detection counts
+only once under one-to-one matching. The number of presumed-clean pixels marked
+fell from 1,058,357 to 815,905. On the sampled tiles, v8 missed more small
+defects. Consider [v7](https://github.com/gradusnikov/film-dust/releases/tag/v0.7.0)
+if finding those matters more than reducing manual cleanup.
+
+IR masks are imperfect references. Some unsupported regions may be real dust.
+These limited comparisons include model selection data and scans from related
+rolls. Performance may vary across scanners and film stocks. Blind review of
+masks and corrected crops favoured v8, though repairs could still clip fine lines
+or grass tips. Inspect the mask before applying repairs.
+
+On three dusty monochrome scans and their three cleaned rescans, all six v8
+masks matched v7 byte for byte. Both found 2,135 of 3,034 labelled defects.
+
+## Earlier models
+
+- **v7 (`r26-dual-v7`):** takes 3-channel linear RGB transmission
   (`scanner-rgb-transmission` v1; monochrome scans replicated to `[I, I, I]`). Uses a
   **12.25 MB** `DustUNetDualR23` dual-decoder architecture:
   1. **Colour branch (`gate = 1`):** freezes the entire v2 encoder and v5 (`r17-ultra`)
@@ -44,7 +86,7 @@ infrared plane.
 - **v1 (`r4-mixed`, still supported):** takes 1-channel scanner intensity
   (`scanner-intensity-transmission` v1).
 
-All six output a confidence in 0 to 1 per pixel, at full resolution, and do not
+All versions output a confidence in 0 to 1 per pixel, at full resolution, and do not
 repair anything.
 
 ## Visual examples (`v7` / `r26-dual-v7`)
@@ -60,7 +102,7 @@ predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
 
 ![Held-out 35mm colour dust detection showcase](docs/images/color-showcase.jpg)
 
-The **default operating point** (v1–v7) turns confidence into detections:
+The **default operating point** (v1–v8) turns confidence into detections:
 
 1. confidence ≥ **0.5**;
 2. 8-connected components;
@@ -69,12 +111,12 @@ The **default operating point** (v1–v7) turns confidence into detections:
 
 `film-dust predict` applies it by default. `--no-filter` drops step 3.
 
-| | v7 (`r26-dual-v7`, release `v0.7.0`, recommended) | v6 (`r22-dual`, release `v0.6.0`) | v5 (`r17-ultra`, release `v0.5.0`) | v2 (`r8-rgb-syn`, release `v0.2.0`) |
+| | v7 (`r26-dual-v7`, release `v0.7.0`) | v6 (`r22-dual`, release `v0.6.0`) | v5 (`r17-ultra`, release `v0.5.0`) | v2 (`r8-rgb-syn`, release `v0.2.0`) |
 |---|---|---|---|---|
 | Architecture | Frozen v2 encoder + frozen v5 colour branch + mono decoder with `BottleneckCtx` + anisotropic `StripCtx` at 1/16 & 1/4 scale (3.06M params) | Frozen v2 encoder + frozen v5 colour branch + chroma-gated warm-started mono decoder & `BottleneckCtx` (2.94M params) | Frozen v2 base + ultra-slim chroma-gated dilated colour refiner (2.03M params, +61k) | 3-ch U-Net (depth 4, base 16, 1.97M params); in-graph log-opponent transform |
 | Format | ONNX opset 17, 12,251,303 bytes, SHA-256 `4bb75c8d6f8b19f266e66a484004aa460e938288c5830bb6a023967cbb7fd283` | ONNX opset 17, 11,751,658 bytes, SHA-256 `081e84ffe63224a50e9b8418e154e9d9c14aad9001b2e23d1b041e0898d0f5d9` | ONNX opset 17, 8,113,899 bytes, SHA-256 `0f4eabb0bee038a517cdc9c07e57e6ed97db00f861377302619b46abdaf3ce2c` | ONNX opset 17, 7,862,302 bytes, SHA-256 `902e6c9baf450112b16b7606130d7dfcfe9781e4a2fecf68074a8e2021255ab5` |
 | Pack | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 |
-| Distribution | [Hugging Face (`wgradkowski/film-dust`)](https://huggingface.co/wgradkowski/film-dust) & [GitHub `v0.7.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.7.0) | [GitHub `v0.6.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.6.0) & HF tag `v0.6.0` | [GitHub `v0.5.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.5.0) & HF tag `v0.5.0` | [GitHub `v0.2.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.2.0) & HF tag `v0.2.0` |
+| Distribution | [Hugging Face (`wgradkowski/film-dust`)](https://huggingface.co/wgradkowski/film-dust/tree/v0.7.0) & [GitHub `v0.7.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.7.0) | [GitHub `v0.6.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.6.0) & HF tag `v0.6.0` | [GitHub `v0.5.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.5.0) & HF tag `v0.5.0` | [GitHub `v0.2.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.2.0) & HF tag `v0.2.0` |
 | Runtime | ONNX Runtime 1.23.2+, CPU (~13–21 s on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (18.4 s / 841 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.9–12.3 s / 700–748 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.5 s / 731 MB RSS on 18.6 MP scan) |
 | Training | Frozen v5 colour branch; 3-stage mono refinement from v6 (`r23` transport/bipolar scratches → `r24` 26–136 px solid/fibrous/hairy clumps → `r26` 500-step precision hardening with 1,154 IR/clean-B&W mined hard negatives + `0.60` v6 KD) | Frozen v5 colour branch; mono decoder trained 2,000 steps (`384²`, `lr=2e-4`, bf16) on 50% real B&W blower pairs + 50% synth mono replay + `v2` KD (`0.30`) & L2 anchor | Frozen v2 base; 2,500 steps (`256²`) + 1,500 steps (`384²`, `lr=3e-4`) on 55% synth colour + 45% cleaned Kodak Gold hard negatives + 28% long curved hairs | Warm-started from `r4-mixed`, 3,500 steps (`best.pt`), balanced 4 × 2,000 mono + colour synthetic pairs |
 

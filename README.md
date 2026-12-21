@@ -14,10 +14,10 @@ grain.
   manifest before it is loaded. The pack contract is shared with
   RAWmakase (`pch/rawmakase`).
 
-The v7 (`r26-dual-v7`, recommended), v6 (`r22-dual`), v5 (`r17-ultra`), v4 (`r15-ultra`),
-v3 (`r14-gated`), v2 (`r8-rgb-syn`) and v1 (`r4-mixed`) models, their evaluation and
-their limits are in [MODEL_CARD.md](MODEL_CARD.md). In short, treat their output as
-suggestions to preview and confirm, not automatic repairs.
+The recommended pack is [r35-balanced-v8](https://github.com/gradusnikov/film-dust/releases/tag/v0.8.0).
+It reduces false alarms on colour negatives and retains the v7 monochrome decoder.
+It can miss fine dust. Review suggestions before healing, especially along edges.
+See [MODEL_CARD.md](MODEL_CARD.md) for measurements and earlier versions.
 
 ## Visual examples (`v7` / `r26-dual-v7`)
 
@@ -57,26 +57,20 @@ predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
    redistribute the library, include its `LICENSE` and `ThirdPartyNotices.txt`.
 
 3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`
-   (with `SHA256SUMS`). Weights are never committed to this repository. Download the
-   recommended v7 (`r26-dual-v7`, RGB + monochrome dual-decoder with anisotropic strip
-   context for long scratches & big dust clumps, 12.25 MB) pack from Hugging Face or
-   from GitHub Releases:
+   and a checksum file. Get the RGB and monochrome pack from
+   [Hugging Face](https://huggingface.co/wgradkowski/film-dust/tree/v0.8.0)
+   or download the three assets from [GitHub Releases](https://github.com/gradusnikov/film-dust/releases/tag/v0.8.0).
 
    ```sh
-   # Hugging Face (https://huggingface.co/wgradkowski/film-dust)
-   hf download wgradkowski/film-dust --local-dir packs/r26-dual-v7
-   (cd packs/r26-dual-v7 && sha256sum -c SHA256SUMS)
+   hf download wgradkowski/film-dust --revision v0.8.0 --local-dir packs/r35-balanced-v8
+   (cd packs/r35-balanced-v8 && sha256sum -c SHA256SUMS)
    ```
-
-   Or download `dust-model.json` and `model.onnx` from release `v0.7.0` (or earlier
-   `v0.6.0` / `v0.5.0` / `v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0` packs) at
-   <https://github.com/gradusnikov/film-dust/releases>.
 
 ## Usage
 
 ```sh
 film-dust inspect scan.tif
-film-dust predict scan.tif --model packs/r26-dual-v7 --out out/scan
+film-dust predict scan.tif --model packs/r35-balanced-v8 --out out/scan
 ```
 
 `predict` writes into `--out`:
@@ -316,7 +310,7 @@ It is an optional maintainer helper, run with Python 3 and nothing else. It is *
 needed to build or run `film-dust`.
 
 ```sh
-python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r22-dual release/r22-dual
+python3 scripts/prepare-release-pack.py ~/film-dust-work/packs/r35-balanced-v8 release/r35-balanced-v8
 ```
 
 ## Licence

@@ -17,6 +17,10 @@ from.
 
 ## FILM-AA and FilmDamageSimulator (training data behind `r17-ultra`, `r15-ultra`, `r14-gated`, `r8-rgb-syn` and `r4-mixed`)
 
+The v8 colour decoder was fine-tuned from v7. Versions 6 and 7 inherit
+the v5 colour branch, so the training data attribution below also applies
+to these later versions.
+
 The `r17-ultra` (v5), `r15-ultra` (v4), `r14-gated` (v3), `r8-rgb-syn` (v2) and
 `r4-mixed` (v1) weights all derive from synthetic training pairs in which 70% of defect
 shapes are cut from the FILM-AA dataset's annotated dust, dirt and hair (`r8-rgb-syn`
