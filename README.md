@@ -14,12 +14,19 @@ grain.
   manifest before it is loaded. The pack contract is shared with
   RAWmakase (`pch/rawmakase`).
 
-The v6 (`r22-dual`, recommended), v5 (`r17-ultra`), v4 (`r15-ultra`), v3 (`r14-gated`), v2
-(`r8-rgb-syn`) and v1 (`r4-mixed`) models, their evaluation and their limits are in
-[MODEL_CARD.md](MODEL_CARD.md). In short, treat their output as suggestions to preview
-and confirm, not automatic repairs.
+The v7 (`r26-dual-v7`, recommended), v6 (`r22-dual`), v5 (`r17-ultra`), v4 (`r15-ultra`),
+v3 (`r14-gated`), v2 (`r8-rgb-syn`) and v1 (`r4-mixed`) models, their evaluation and
+their limits are in [MODEL_CARD.md](MODEL_CARD.md). In short, treat their output as
+suggestions to preview and confirm, not automatic repairs.
 
-## Visual examples (`v6` / `r22-dual`)
+## Visual examples (`v7` / `r26-dual-v7`)
+
+Long transport/emulsion scratch removal (`v6` vs `v7`, Sensitivity 50) and giant
+fibrous lint-wad / hairy dust-ball masking (no hollow donuts):
+
+![Long transport scratch detection and healing: v6 vs v7](docs/images/v7-scratch-showcase.jpg)
+
+![Giant fibrous lint-wad and hairy dust-ball masking in v7](docs/images/v7-clump-showcase.jpg)
 
 Held-out real 35mm scans never seen during training — inverted positive input,
 predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
@@ -51,24 +58,25 @@ predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
 
 3. **A model pack.** This is a folder holding `dust-model.json` and `model.onnx`
    (with `SHA256SUMS`). Weights are never committed to this repository. Download the
-   recommended v6 (`r22-dual`, RGB + monochrome dual-decoder, 11.75 MB) pack from
-   Hugging Face or from GitHub Releases:
+   recommended v7 (`r26-dual-v7`, RGB + monochrome dual-decoder with anisotropic strip
+   context for long scratches & big dust clumps, 12.25 MB) pack from Hugging Face or
+   from GitHub Releases:
 
    ```sh
    # Hugging Face (https://huggingface.co/wgradkowski/film-dust)
-   hf download wgradkowski/film-dust --local-dir packs/r22-dual
-   (cd packs/r22-dual && sha256sum -c SHA256SUMS)
+   hf download wgradkowski/film-dust --local-dir packs/r26-dual-v7
+   (cd packs/r26-dual-v7 && sha256sum -c SHA256SUMS)
    ```
 
-   Or download `dust-model.json` and `model.onnx` from release `v0.6.0` (or earlier
-   `v0.5.0` / `v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0` packs) at
+   Or download `dust-model.json` and `model.onnx` from release `v0.7.0` (or earlier
+   `v0.6.0` / `v0.5.0` / `v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0` packs) at
    <https://github.com/gradusnikov/film-dust/releases>.
 
 ## Usage
 
 ```sh
 film-dust inspect scan.tif
-film-dust predict scan.tif --model packs/r22-dual --out out/scan
+film-dust predict scan.tif --model packs/r26-dual-v7 --out out/scan
 ```
 
 `predict` writes into `--out`:

@@ -1,29 +1,38 @@
-# Model card: `r22-dual` (v6, recommended), `r17-ultra` (v5), `r15-ultra` (v4), `r14-gated` (v3), `r8-rgb-syn` (v2) & `r4-mixed` (v1)
+# Model card: `r26-dual-v7` (v7, recommended), `r22-dual` (v6), `r17-ultra` (v5), `r15-ultra` (v4), `r14-gated` (v3), `r8-rgb-syn` (v2) & `r4-mixed` (v1)
 
 ## What it does
 
-The network finds dust, dirt and hairs on scans of **monochrome and colour film
-negatives** from the visible samples alone, without an infrared plane.
+The network finds dust, dirt, hairs, and long film-transport scratches on scans of
+**monochrome and colour film negatives** from the visible samples alone, without an
+infrared plane.
 
-- **v6 (`r22-dual`, recommended):** takes 3-channel linear RGB transmission
-  (`scanner-rgb-transmission` v1; monochrome scans replicated to `[I, I, I]`). Uses an
-  **11.75 MB** symmetric dual-decoder `DustUNetDualR21` architecture:
+- **v7 (`r26-dual-v7`, recommended):** takes 3-channel linear RGB transmission
+  (`scanner-rgb-transmission` v1; monochrome scans replicated to `[I, I, I]`). Uses a
+  **12.25 MB** `DustUNetDualR23` dual-decoder architecture:
   1. **Colour branch (`gate = 1`):** freezes the entire v2 encoder and v5 (`r17-ultra`)
-     dilated colour refiner, guaranteeing **`0.00e+00` bit-identical** output to v5 on
-     all colour negatives (full faint-sky-dust recall + unbroken 180 px curved hairs +
-     −28% to −59% chromatic FP reduction).
-  2. **Dedicated monochrome branch (`gate = 0`):** adds a warm-started full U-Net
-     monochrome decoder + 256-channel dilated `BottleneckCtx` (dilations 1, 2, 4, 8;
-     `+908k` params), trained on **10 real 16-bit B&W clean-vs-dusted blower pairs**
-     across 3 real 35mm stocks (**Kodak Tri-X 400**, **Rollei Retro 400S**, **Kentmere
-     Pan 200**) with crisp `core45` defect masks, 50/50 real + synthetic mono replay
-     (scanner + camera scales + pure-clean grain/highlights), and `v2` knowledge
-     distillation + gentle L2 decoder anchor.
-  On strictly held-out B&W scans (one unseen pair per stock, 3,034 real defects), v6
-  raises unfiltered recall from `0.722 → 0.765` (`+4.3%`, clear dust `0.810 → 0.855`),
-  raises untouched Ilford HP5 unfiltered recall from `0.721 → 0.770` (`+4.9%`), cuts
-  Rollei Retro 400S `v1_filter` false positives by **−16%** (`−23%` clean-pass), and
-  improves Eye Guard (`11 → 10` of 140 eyes, `873 → 828 px`).
+     dilated colour refiner, guaranteeing **`0.00e+00` bit-identical** output to v5/v6
+     on all colour negatives.
+  2. **Precision-hardened monochrome branch (`gate = 0`):** extends v6's monochrome
+     decoder with two anisotropic directional `StripCtx` blocks (`1×15`, `15×1`,
+     `1×9 d=2`, `9×1 d=2`, `+124k` params, 100% ONNX `ALLOWED_OPS`) at `1/16` and `1/4`
+     scale, trained across three stages: (a) synthetic long transport & bipolar emulsion
+     scratches (`r23`), (b) synthetic `26–136 px` solid flakes, fibrous lint wads &
+     hairy dust balls (`r24`), and (c) precision hardening (`r26`) with **1,154
+     verified monochrome hard-negative crops** mined from 64 hardware-IR-verified scans
+     + 10 clean B&W frames and `0.60 × KD` toward v6 outside injected defects.
+  Compared to v6 on real 35mm B&W scans, v7 jumps **16× on long transport scratches**
+  (`Frame-0055`: `3.3% → 52.5%` under `v1_filter`, `58.3%` raw), fixes **giant
+  `80–145 px` fibrous lint wads & hairy dust balls** (`0% → 93–98%` solid masks on
+  `Frame-0038`), cuts held-out Tri-X / Rollei / Kentmere `v1_filter` false positives
+  by **−19%** (`10.1 → 8.2 fp/MP`, clean-pass `13.2 → 11.4`), lowers HP5 false
+  positives (`9.4 → 8.0 fp/MP` at identical `0.672` recall), and sets a new best on
+  **Eye Guard (`8 / 140` eyes, `814 px`)**. Trade-off: 120 medium-format `camera-bw`
+  recall shifts from `0.772` to `0.622` while cutting `camera-bw` false positives by
+  **−21%** (`26.5 → 20.9 fp/MP`); v6 (`v0.6.0`) remains available if you shoot mostly
+  120 medium-format camera-scanned B&W.
+- **v6 (`r22-dual`):** earlier 11.75 MB `DustUNetDualR21` architecture; strong on 120
+  camera-BW (`0.772`) and small 35mm B&W dust, but misses long transport scratches and
+  giant `> 30 px` fibrous lint clumps.
 - **v5 (`r17-ultra`):** earlier 8.11 MB `DustUNetUltra` architecture (frozen v2 base +
   61k-param chroma-gated colour refiner); bit-identical to v2 on monochrome and to v6 on
   colour negatives.
@@ -38,7 +47,11 @@ negatives** from the visible samples alone, without an infrared plane.
 All six output a confidence in 0 to 1 per pixel, at full resolution, and do not
 repair anything.
 
-## Visual examples (`v6` / `r22-dual`)
+## Visual examples (`v7` / `r26-dual-v7`)
+
+![Long transport scratch detection and healing: v6 vs v7](docs/images/v7-scratch-showcase.jpg)
+
+![Giant fibrous lint-wad and hairy dust-ball masking in v7](docs/images/v7-clump-showcase.jpg)
 
 Held-out real 35mm scans (never seen during training) showing inverted positive input,
 predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
@@ -47,7 +60,7 @@ predicted dust probability mask, and `conf ≥ 0.5` detection overlay:
 
 ![Held-out 35mm colour dust detection showcase](docs/images/color-showcase.jpg)
 
-The **default operating point** (v1–v6) turns confidence into detections:
+The **default operating point** (v1–v7) turns confidence into detections:
 
 1. confidence ≥ **0.5**;
 2. 8-connected components;
@@ -56,14 +69,14 @@ The **default operating point** (v1–v6) turns confidence into detections:
 
 `film-dust predict` applies it by default. `--no-filter` drops step 3.
 
-| | v6 (`r22-dual`, release `v0.6.0`, recommended) | v5 (`r17-ultra`, release `v0.5.0`) | v2 (`r8-rgb-syn`, release `v0.2.0`) | v1 (`r4-mixed`, release `v0.1.0`) |
+| | v7 (`r26-dual-v7`, release `v0.7.0`, recommended) | v6 (`r22-dual`, release `v0.6.0`) | v5 (`r17-ultra`, release `v0.5.0`) | v2 (`r8-rgb-syn`, release `v0.2.0`) |
 |---|---|---|---|---|
-| Architecture | Frozen v2 encoder + frozen v5 colour branch + chroma-gated warm-started mono decoder & 256-ch dilated `BottleneckCtx` (2.94M params) | Frozen v2 base + ultra-slim chroma-gated dilated colour refiner (2.03M params, +61k) | 3-ch U-Net (depth 4, base 16, 1.97M params); in-graph log-opponent transform | 1-ch U-Net (depth 4, base 16); in-graph log transform |
-| Format | ONNX opset 17, 11,751,658 bytes, SHA-256 `081e84ffe63224a50e9b8418e154e9d9c14aad9001b2e23d1b041e0898d0f5d9` | ONNX opset 17, 8,113,899 bytes, SHA-256 `0f4eabb0bee038a517cdc9c07e57e6ed97db00f861377302619b46abdaf3ce2c` | ONNX opset 17, 7,862,302 bytes, SHA-256 `902e6c9baf450112b16b7606130d7dfcfe9781e4a2fecf68074a8e2021255ab5` | ONNX opset 17, 7,859,301 bytes, SHA-256 `ab6a11d8ad41a9889600094349875d517b7ce0f80a3fcf8022e3be3076f4030a` |
-| Pack | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-intensity-transmission` v1; tiles 512, overlap 64 |
-| Distribution | [Hugging Face (`wgradkowski/film-dust`)](https://huggingface.co/wgradkowski/film-dust) & [GitHub `v0.6.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.6.0) | [GitHub `v0.5.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.5.0) & HF tag `v0.5.0` | [GitHub `v0.2.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.2.0) & HF tag `v0.2.0` | [GitHub `v0.1.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.1.0) |
-| Runtime | ONNX Runtime 1.23.2, CPU (18.4 s / 841 MB RSS on 18.6 MP scan at 8 threads) | ONNX Runtime 1.23.2, CPU (10.9–12.3 s / 700–748 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.5 s / 731 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU |
-| Training | Frozen v5 colour branch; mono decoder trained 2,000 steps (`384²`, `lr=2e-4`, bf16) on 50% real 16-bit B&W blower pairs (10 train pairs across Tri-X 400, Rollei 400S, Kentmere 200; crisp `core45` masks, stuck static dust → ignore, hard-positive mining) + 50% synthetic mono replay (20% camera, 15% scanner+hairs, 15% pure-clean grain/highlights) + `v2` KD (`0.30`) & L2 anchor (`2e-3`) | Frozen v2 base; 2,500 steps (`256²`) + 1,500 steps (`384²`, `lr=3e-4`) on 55% synthetic colour + 45% cleaned real Kodak Gold hard negatives (1,769 crops, `IR < 0.97` dilated 5 px + smooth achromatic faint-dust protection, 65% `0.12–1.0` opacity + small speck compositing, 28% long curved Bezier hairs) | Warm-started from `r4-mixed`, 3,500 steps (`best.pt`), balanced 4 × 2,000 mono + colour synthetic pairs (70% FILM-AA shapes), `channel_exposure`, `chroma_dropout`, `channel_permute` | 8,000 steps, seed 0, 2 × 2,000 mono synthetic pairs (scanner + camera scales, 70% FILM-AA shapes) |
+| Architecture | Frozen v2 encoder + frozen v5 colour branch + mono decoder with `BottleneckCtx` + anisotropic `StripCtx` at 1/16 & 1/4 scale (3.06M params) | Frozen v2 encoder + frozen v5 colour branch + chroma-gated warm-started mono decoder & `BottleneckCtx` (2.94M params) | Frozen v2 base + ultra-slim chroma-gated dilated colour refiner (2.03M params, +61k) | 3-ch U-Net (depth 4, base 16, 1.97M params); in-graph log-opponent transform |
+| Format | ONNX opset 17, 12,251,303 bytes, SHA-256 `4bb75c8d6f8b19f266e66a484004aa460e938288c5830bb6a023967cbb7fd283` | ONNX opset 17, 11,751,658 bytes, SHA-256 `081e84ffe63224a50e9b8418e154e9d9c14aad9001b2e23d1b041e0898d0f5d9` | ONNX opset 17, 8,113,899 bytes, SHA-256 `0f4eabb0bee038a517cdc9c07e57e6ed97db00f861377302619b46abdaf3ce2c` | ONNX opset 17, 7,862,302 bytes, SHA-256 `902e6c9baf450112b16b7606130d7dfcfe9781e4a2fecf68074a8e2021255ab5` |
+| Pack | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 | `rawmakase-film-dust-pack` v1; `scanner-rgb-transmission` v1; tiles 512, overlap 64 |
+| Distribution | [Hugging Face (`wgradkowski/film-dust`)](https://huggingface.co/wgradkowski/film-dust) & [GitHub `v0.7.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.7.0) | [GitHub `v0.6.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.6.0) & HF tag `v0.6.0` | [GitHub `v0.5.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.5.0) & HF tag `v0.5.0` | [GitHub `v0.2.0`](https://github.com/gradusnikov/film-dust/releases/tag/v0.2.0) & HF tag `v0.2.0` |
+| Runtime | ONNX Runtime 1.23.2+, CPU (~13–21 s on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (18.4 s / 841 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.9–12.3 s / 700–748 MB RSS on 18.6 MP scan) | ONNX Runtime 1.23.2, CPU (10.5 s / 731 MB RSS on 18.6 MP scan) |
+| Training | Frozen v5 colour branch; 3-stage mono refinement from v6 (`r23` transport/bipolar scratches → `r24` 26–136 px solid/fibrous/hairy clumps → `r26` 500-step precision hardening with 1,154 IR/clean-B&W mined hard negatives + `0.60` v6 KD) | Frozen v5 colour branch; mono decoder trained 2,000 steps (`384²`, `lr=2e-4`, bf16) on 50% real B&W blower pairs + 50% synth mono replay + `v2` KD (`0.30`) & L2 anchor | Frozen v2 base; 2,500 steps (`256²`) + 1,500 steps (`384²`, `lr=3e-4`) on 55% synth colour + 45% cleaned Kodak Gold hard negatives + 28% long curved hairs | Warm-started from `r4-mixed`, 3,500 steps (`best.pt`), balanced 4 × 2,000 mono + colour synthetic pairs |
 
 ## Training data
 
@@ -113,7 +126,9 @@ of region edges and ignored pixels.
 
 | | HP5 recall | HP5 false / MP | Camera recall | Camera false / MP | Eyes (/140) |
 |---|---|---|---|---|---|
-| **v6** (`r22-dual`, 3-ch, contrast ≥ 4) | **0.672** | 9.4 | 0.772 | 26.5 | **10 (828 px)** |
+| **v7** (`r26-dual-v7`, 3-ch, contrast ≥ 4) | **0.672** | **8.0** | 0.622 | **20.9** | **8 (814 px)** |
+| `r26-dual-v7`, no filter | 0.738 | 17.0 | 0.627 | 36.5 | **8 (855 px)** |
+| **v6** (`r22-dual`, 3-ch, contrast ≥ 4) | **0.672** | 9.4 | 0.772 | 26.5 | 10 (828 px) |
 | `r22-dual`, no filter | **0.770** | 15.9 | 0.788 | 38.0 | **16 (941 px)** |
 | **v5** (`r17-ultra`, 3-ch, contrast ≥ 4) | **0.672** | **7.2** | **0.782** | **20.7** | 11 (873 px) |
 | **v4 / v3 / v2** (`r15-ultra` / `r14-gated` / `r8-rgb-syn`) | **0.672** | **7.2** | **0.782** | **20.7** | 11 (873 px) |
